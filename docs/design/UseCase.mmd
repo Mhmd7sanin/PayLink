@@ -1,0 +1,162 @@
+usecase-beta
+direction LR
+
+%% LEFT SIDE ACTORS - Registered PayLink Users
+
+actor PayLinkUser("PayLink User")
+actor Customer("Customer")
+actor Agent("Agent")
+
+Customer --|> PayLinkUser
+Agent --|> PayLinkUser
+
+%% PAYLINK SYSTEM BOUNDARY
+
+systemBoundary "PayLink System"
+
+    %% Registration and Wallet Management
+
+    UC_01("UC-01 Register User Account")
+    UC_02("UC-02 Upgrade User Verification")
+    UC_03("UC-03 View Wallet Balances")
+    UC_04("UC-04 View Wallet Transaction History")
+    UC_05("UC-05 Top Up Wallet by Simulated Card")
+    UC_06("UC-06 Complete Cash Top-Up through Agent")
+
+    %% Biller Catalog and Bill Inquiry
+
+    UC_07("UC-07 Add Biller")
+    UC_08("UC-08 Edit Biller")
+    UC_09("UC-09 Disable Biller")
+    UC_10("UC-10 Add Service")
+    UC_11("UC-11 Edit Service")
+    UC_12("UC-12 Disable Service")
+    UC_13("UC-13 View Available Billers and Services")
+    UC_14("UC-14 View Required Service Input Fields")
+    UC_15("UC-15 Inquire About a Bill")
+
+    %% Payment Processing
+
+    UC_16("UC-16 Pay Bill from Wallet")
+    UC_17("UC-17 Handle Timed-Out Payment")
+    UC_18("UC-18 Process TopUpNet Payment Callback")
+    UC_19("UC-19 Pay Bill on Behalf of Customer")
+
+    %% Support Operations
+
+    UC_20("UC-20 Search Payment by Reference")
+    UC_21("UC-21 View Full Payment History")
+    UC_22("UC-22 Block Customer Account")
+    UC_23("UC-23 Unblock Customer Account")
+
+    %% Notifications
+
+    UC_24("UC-24 Send Payment Result by SMS")
+    UC_25("UC-25 Send Payment Result by Push Notification")
+    UC_26("UC-26 Retry Failed Notification")
+
+    %% Administration and Configuration
+
+    UC_27("UC-27 Update Service Fee Settings")
+    UC_28("UC-28 Update Payment Limit Settings")
+
+    %% Reconciliation
+
+    UC_29("UC-29 Submit Daily Settlement Data")
+    UC_30("UC-30 Run Daily Reconciliation")
+    UC_31("UC-31 View Reconciliation Report")
+
+    %% Daily Reports
+
+    UC_32("UC-32 View Daily Payment Count by Biller")
+    UC_33("UC-33 View Daily Fees Earned by Biller")
+    UC_34("UC-34 View Daily Commissions Paid by Biller")
+    UC_35("UC-35 View Daily Payment Failures by Biller")
+
+end
+
+%% RIGHT SIDE ACTORS
+
+actor PayLinkAdministrator("PayLink Administrator")
+actor SupportEmployee("Support Employee")
+actor BillerCompany("Biller Company")
+actor SMSProvider("SMS Service Provider")
+
+%% USER ROLE GENERALIZATION
+
+PayLinkAdministrator --|> PayLinkUser
+SupportEmployee --|> PayLinkUser
+
+%% REGISTRATION
+
+PayLinkUser --> UC_01
+
+%% CUSTOMER ACTIVITIES
+
+Customer --> UC_02
+Customer --> UC_03
+Customer --> UC_04
+Customer --> UC_05
+Customer --> UC_06
+Customer --> UC_13
+Customer --> UC_14
+Customer --> UC_15
+Customer --> UC_16
+Customer --> UC_17
+Customer --> UC_19
+Customer --> UC_24
+Customer --> UC_25
+
+%% AGENT ACTIVITIES
+
+Agent --> UC_02
+Agent --> UC_06
+Agent --> UC_19
+
+%% ADMIN ACTIVITIES
+
+PayLinkAdministrator --> UC_07
+PayLinkAdministrator --> UC_08
+PayLinkAdministrator --> UC_09
+PayLinkAdministrator --> UC_10
+PayLinkAdministrator --> UC_11
+PayLinkAdministrator --> UC_12
+PayLinkAdministrator --> UC_27
+PayLinkAdministrator --> UC_28
+PayLinkAdministrator --> UC_32
+PayLinkAdministrator --> UC_33
+PayLinkAdministrator --> UC_34
+PayLinkAdministrator --> UC_35
+
+%% SUPPORT ACTIVITIES
+
+SupportEmployee --> UC_20
+SupportEmployee --> UC_21
+SupportEmployee --> UC_22
+SupportEmployee --> UC_23
+SupportEmployee --> UC_30
+SupportEmployee --> UC_31
+
+%% BILLER ACTIVITIES
+
+BillerCompany --> UC_17
+BillerCompany --> UC_18
+BillerCompany --> UC_29
+
+%% SMS PROVIDER ACTIVITIES
+
+SMSProvider --> UC_24
+SMSProvider --> UC_26
+
+%% INCLUDE RELATIONSHIPS
+
+UC_19 ..> : include UC_16
+UC_21 ..> : include UC_20
+UC_16 ..> : include UC_24
+UC_16 ..> : include UC_25
+
+%% EXTEND RELATIONSHIPS
+
+UC_17 ..> : extend UC_16
+UC_18 ..> : extend UC_16
+UC_26 ..> : extend UC_24

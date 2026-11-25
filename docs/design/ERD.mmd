@@ -1,0 +1,369 @@
+erDiagram
+    %% =========================================================
+    %% PAYLINK ER DIAGRAM
+    %% Scope: approved requirements FR-1..FR-26 and FR-28.
+    %% FR-27 (requesting a refund of a completed payment) is excluded.
+    %% NetCo / Internet bill payments are excluded.
+    %% Failed -> Refunded remains supported for releasing held funds.
+    %% =========================================================
+
+    %% 1. Identity and Wallet Management
+    USER {
+        UUID userId PK
+        string fullName
+        string phone UK
+    }
+
+    ACCOUNT {
+        UUID accountId PK
+        UUID userId FK
+        string role
+        string accountStatus
+        datetime createdAt
+        datetime blockedUntil
+    }
+
+    CUSTOMER {
+    UUID accountId PK, FK
+    string verificationLevel
+}
+
+    WALLET {
+        UUID walletId PK
+        UUID accountId FK
+        string currency
+    }
+
+    LEDGER_ENTRY {
+        UUID entryId PK
+        UUID walletId FK
+        UUID paymentId FK
+        UUID topUpId FK
+        UUID commissionId FK
+        decimal amount
+        string entryType
+        datetime createdAt
+        string description
+    }
+
+    WALLET_TOP_UP {
+        UUID topUpId PK
+        UUID customerAccountId FK
+        UUID agentAccountId FK
+        UUID walletId FK
+        decimal amount
+        string method
+        string status
+        datetime createdAt
+    }
+
+    %% 2. Biller Catalog and Bill Inquiry
+    BILLER {
+        UUID billerId PK
+        string billerCode UK
+        string name
+        string status
+        datetime createdAt
+    }
+
+    SERVICE {
+        UUID serviceId PK
+        UUID billerId FK
+        string name
+        string category
+        string status
+        string description
+    }
+
+    SERVICE_INPUT_FIELD {
+        UUID fieldId PK
+        UUID serviceId FK
+        string fieldKey
+        string fieldName
+        string dataType
+        boolean isRequired
+        string validationRule
+        int displayOrder
+    }
+
+    BILL_INQUIRY {
+        UUID inquiryId PK
+        UUID customerAccountId FK
+        UUID serviceId FK
+        decimal billAmount
+        decimal serviceFee
+        decimal totalAmount
+        datetime createdAt
+    }
+
+    BILL_INQUIRY_INPUT {
+        UUID inputId PK
+        UUID inquiryId FK
+        UUID fieldId FK
+        string inputValue
+    }
+
+    %% 3. Payment Processing
+    PAYMENT {
+        UUID paymentId PK
+        UUID inquiryId FK
+        UUID customerAccountId FK
+        UUID agentAccountId FK
+        UUID walletId FK
+        UUID serviceId FK
+        UUID feeRuleId FK
+        UUID promotionId FK
+        UUID limitPolicyId FK
+        string paymentReference UK
+        string billerReference
+        string idempotencyKey
+        decimal billAmount
+        decimal serviceFee
+        decimal totalAmount
+        string status
+        datetime createdAt
+        datetime updatedAt
+    }
+
+    PAYMENT_EVENT {
+        UUID eventId PK
+        UUID paymentId FK
+        string eventType
+        string previousStatus
+        string newStatus
+        string externalEventId UK
+        datetime occurredAt
+        string details
+    }
+
+    %% 4. Fees, Promotions, Commissions, and Limits
+    FEE_RULE {
+        UUID ruleId PK
+        UUID serviceId FK
+        string calculationType
+        decimal fixedAmount
+        decimal percentage
+        decimal minimumFee
+        datetime effectiveFrom
+        datetime effectiveTo
+        boolean isActive
+    }
+
+    PROMOTION {
+        UUID promotionId PK
+        UUID billerId FK
+        string name
+        datetime startDate
+        datetime endDate
+        boolean isActive
+    }
+
+    COMMISSION {
+        UUID commissionId PK
+        UUID paymentId FK
+        UUID agentAccountId FK
+        decimal rate
+        decimal amount
+        string status
+        datetime creditedAt
+    }
+
+    PAYMENT_LIMIT_POLICY {
+        UUID limitPolicyId PK
+        decimal maxSinglePayment
+        decimal minSinglePayment
+        decimal basicDailyLimit
+        decimal verifiedDailyLimit
+        int maxPaymentsInWindow
+        int velocityWindowSeconds
+        int blockDurationMinutes
+        boolean isActive
+        datetime updatedAt
+        UUID updatedByAccountId FK
+    }
+
+    %% 5. Notifications and Audit
+    NOTIFICATION {
+        UUID notificationId PK
+        UUID paymentId FK
+        UUID recipientAccountId FK
+        string eventType
+        string channel
+        string status
+        string message
+        datetime createdAt
+        datetime sentAt
+    }
+
+    NOTIFICATION_ATTEMPT {
+        UUID attemptId PK
+        UUID notificationId FK
+        int attemptNumber
+        string result
+        string providerMessageId
+        string failureReason
+        datetime attemptedAt
+    }
+
+    AUDIT_LOG {
+        UUID logId PK
+        UUID actorAccountId FK
+        UUID paymentId FK
+        string action
+        string targetType
+        string targetId
+        string externalEventId
+        datetime occurredAt
+        string reason
+        string details
+    }
+
+    %% 6. Reconciliation
+    SETTLEMENT_BATCH {
+        UUID batchId PK
+        UUID billerId FK
+        string fileName
+        string fileChecksum
+        date settlementDate
+        string status
+        datetime receivedAt
+    }
+
+    SETTLEMENT_ENTRY {
+        UUID settlementEntryId PK
+        UUID batchId FK
+        UUID matchedPaymentId FK
+        string billerReference
+        decimal amount
+        string paymentResult
+        string matchStatus
+    }
+
+    RECONCILIATION_REPORT {
+        UUID reportId PK
+        UUID batchId FK
+        UUID generatedByAccountId FK
+        date reportDate
+        string status
+        datetime generatedAt
+    }
+
+    RECONCILIATION_DISCREPANCY {
+        UUID discrepancyId PK
+        UUID reportId FK
+        UUID paymentId FK
+        UUID settlementEntryId FK
+        string discrepancyType
+        decimal expectedAmount
+        decimal actualAmount
+        string reason
+        string status
+    }
+
+    %% Core identity relationships
+    %% Core identity relationships
+    USER ||--|| ACCOUNT : has
+    ACCOUNT ||--o| CUSTOMER : customer_profile
+    ACCOUNT ||--o| WALLET : owns
+    
+
+    %% Wallet balance is derived from ledger entries; no balance columns are stored.
+    WALLET ||--o{ LEDGER_ENTRY : records
+    ACCOUNT ||--o{ WALLET_TOP_UP : customer_requests
+    ACCOUNT o|--o{ WALLET_TOP_UP : agent_assists
+    WALLET ||--o{ WALLET_TOP_UP : receives
+    WALLET_TOP_UP ||--o| LEDGER_ENTRY : posts
+
+    %% Catalog and inquiry relationships
+    BILLER ||--|{ SERVICE : offers
+    SERVICE ||--|{ SERVICE_INPUT_FIELD : defines
+    ACCOUNT ||--o{ BILL_INQUIRY : requests
+    SERVICE ||--o{ BILL_INQUIRY : is_queried
+    BILL_INQUIRY ||--o{ BILL_INQUIRY_INPUT : contains
+    SERVICE_INPUT_FIELD ||--o{ BILL_INQUIRY_INPUT : identifies
+
+    %% Payment relationships
+    BILL_INQUIRY ||--o| PAYMENT : may_create
+    ACCOUNT ||--o{ PAYMENT : customer_pays
+    ACCOUNT o|--o{ PAYMENT : agent_processes
+    WALLET ||--o{ PAYMENT : funds
+    SERVICE ||--o{ PAYMENT : is_paid_through
+    PAYMENT ||--|{ PAYMENT_EVENT : has_history
+    PAYMENT ||--o{ LEDGER_ENTRY : creates
+    PAYMENT_LIMIT_POLICY ||--o{ PAYMENT : validates
+
+    %% Fees and commissions
+    SERVICE ||--o{ FEE_RULE : has_rules
+    FEE_RULE o|--o{ PAYMENT : applied_to
+    BILLER ||--o{ PROMOTION : offers
+    PROMOTION o|--o{ PAYMENT : applied_to
+    PAYMENT ||--o| COMMISSION : may_generate
+    ACCOUNT ||--o{ COMMISSION : agent_receives
+    COMMISSION ||--o| LEDGER_ENTRY : credited_through
+    ACCOUNT o|--o{ PAYMENT_LIMIT_POLICY : updates
+
+    %% Notifications and audit
+    PAYMENT ||--o{ NOTIFICATION : triggers
+    ACCOUNT ||--o{ NOTIFICATION : receives
+    NOTIFICATION ||--|{ NOTIFICATION_ATTEMPT : has_attempts
+    ACCOUNT o|--o{ AUDIT_LOG : performs
+    PAYMENT o|--o{ AUDIT_LOG : is_audited
+
+    %% Reconciliation
+    BILLER ||--o{ SETTLEMENT_BATCH : submits
+    SETTLEMENT_BATCH ||--o{ SETTLEMENT_ENTRY : contains
+    SETTLEMENT_BATCH ||--o| RECONCILIATION_REPORT : produces
+    PAYMENT o|--o| SETTLEMENT_ENTRY : matches
+    RECONCILIATION_REPORT ||--o{ RECONCILIATION_DISCREPANCY : contains
+    PAYMENT o|--o{ RECONCILIATION_DISCREPANCY : may_be_involved
+    SETTLEMENT_ENTRY o|--o{ RECONCILIATION_DISCREPANCY : may_be_involved
+    ACCOUNT o|--o{ RECONCILIATION_REPORT : generates
+
+    %% =========================================================
+    %% Implementation notes / constraints
+    %% - Supported Biller records are ElectroCo, AquaCo, and TopUpNet only.
+    %%   NetCo and Internet services are outside this scope.
+    %% - ACCOUNT.role values: CUSTOMER, AGENT, SUPPORT_EMPLOYEE, ADMIN.
+    %% - CUSTOMER.verificationLevel values: BASIC / VERIFIED.
+    %% - Every CUSTOMER record must reference an ACCOUNT with role = CUSTOMER.
+    %% - ACCOUNT.accountStatus values: ACTIVE / BLOCKED.
+    %% - PAYMENT.status values: INITIATED, FUNDS_HELD, SENT_TO_BILLER,
+    %%   COMPLETED, FAILED, UNKNOWN, REJECTED, REFUNDED.
+    %% - PAYMENT_EVENT.externalEventId is unique when supplied; it prevents
+    %%   a TopUpNet callback from being applied more than once.
+    %% - Duplicate callback arrivals can also be recorded in AUDIT_LOG.
+    %% - LEDGER_ENTRY.entryType values: TOP_UP, HOLD, CAPTURE, RELEASE,
+    %%   COMMISSION_CREDIT. TOP_UP and COMMISSION_CREDIT increase available
+    %%   funds; HOLD moves available to held; CAPTURE consumes held funds;
+    %%   RELEASE moves held funds back to available. Balances are derived
+    %%   from the ledger; they are not stored or updated directly in WALLET.
+    %% - Hold, capture, and release entries reference the related payment.
+    %% - A completed agent-assisted payment creates one COMMISSION at 40%
+    %%   of the serviceFee; its wallet credit is recorded in LEDGER_ENTRY.
+    %% - Unique constraints to add in the database: ACCOUNT.userId;
+    %%   WALLET.accountId; (SERVICE_INPUT_FIELD.serviceId, fieldKey);
+    %%   (BILL_INQUIRY_INPUT.inquiryId, fieldId); PAYMENT.inquiryId;
+    %%   (PAYMENT.customerAccountId, PAYMENT.idempotencyKey);
+    %%   COMMISSION.paymentId; NOTIFICATION_ATTEMPT(notificationId, attemptNumber);
+    %%   SETTLEMENT_ENTRY.matchedPaymentId; RECONCILIATION_REPORT.batchId.
+    %% - PAYMENT.idempotencyKey is unique per customerAccountId, not globally.
+    %% - Initial PAYMENT_LIMIT_POLICY values: maxSinglePayment = 10,000 EGP;
+    %%   basicDailyLimit = 5,000 EGP; verifiedDailyLimit = 30,000 EGP;
+    %%   maxPaymentsInWindow = 5; velocityWindowSeconds = 60;
+    %%   blockDurationMinutes = 10. These values remain configurable.
+    %% - PAYMENT_LIMIT_POLICY checks billAmount only. serviceFee is excluded
+    %%   from single-payment and daily-limit calculations; totalAmount includes it.
+    %% - Fee rules: electricity and water use a fixed 2.50 EGP fee; mobile
+    %%   top-up uses 1.5% with a minimum service fee of 1 EGP, rounded to
+    %%   two decimals using round-half-up; an applicable promotion sets fee to zero.
+    %% - No minimum single-payment amount is modeled because the approved
+    %%   scope explicitly excluded adding that rule. FEE_RULE.minimumFee is
+    %%   the minimum SERVICE FEE (e.g. 1 EGP for mobile top-up), not a payment limit.
+    %% - Use exact DECIMAL money columns; do not use FLOAT or DOUBLE.
+    %% - Notification retries are stored as separate NOTIFICATION_ATTEMPT rows.
+    %% - SMS Service Provider is an external actor/integration, not a PayLink
+    %%   business-data table.
+    %% - Daily Biller Summary is produced as a query/view from PAYMENT and
+    %%   COMMISSION data; it is not stored as a separate table.
+    %% - FR-27 refund-request workflow is excluded. FAILED -> REFUNDED is
+    %%   retained to record release of held funds after a confirmed failure.

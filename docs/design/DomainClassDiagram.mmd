@@ -1,0 +1,342 @@
+classDiagram
+direction TB
+
+namespace IdentityAndWallets {
+    class User {
+        <<abstract>>
+        +UUID userId
+        +String name
+        +String phone
+    }
+
+    class Customer {
+        +VerificationLevel verificationLevel
+    }
+
+    class Agent 
+
+    class SupportEmployee
+
+    class PayLinkAdministrator
+    
+    class Account {
+    +UUID accountId
+    +UserRole role
+    +DateTime createdAt
+    +AccountStatus accountStatus
+    +DateTime blockedUntil
+}
+
+    class Wallet {
+        +UUID walletId
+        +String currency
+        +getAvailableBalance() Decimal
+        +getHeldBalance() Decimal
+    }
+
+    class LedgerEntry {
+        +UUID entryId
+        +Decimal amount
+        +LedgerEntryType entryType
+        +DateTime createdAt
+        +String description
+    }
+
+    class WalletTopUp {
+        +UUID topUpId
+        +Decimal amount
+        +TopUpMethod method
+        +String status
+        +DateTime createdAt
+    }
+}
+
+namespace BillerCatalog {
+    class Biller {
+        +UUID billerId
+        +String name
+        +CatalogStatus status
+    }
+
+    class Service {
+        +UUID serviceId
+        +String name
+        +ServiceCategory category
+        +CatalogStatus status
+    }
+
+    class ServiceInputField {
+        +String fieldName
+        +String dataType
+        +Boolean isRequired
+        +String validationRule
+    }
+}
+
+namespace PaymentProcessing {
+    class BillInquiry {
+        +UUID inquiryId
+        +Decimal billAmount
+        +Decimal serviceFee
+        +Decimal totalAmount
+        +DateTime createdAt
+    }
+
+    class Payment {
+        +String paymentReference
+        +String billerReference
+        +Decimal billAmount
+        +Decimal serviceFee
+        +Decimal totalAmount
+        +String idempotencyKey
+        +PaymentStatus status
+        +DateTime createdAt
+    }
+
+    class PaymentEvent {
+        +UUID eventId
+        +String eventType
+        +String previousStatus
+        +String newStatus
+        +DateTime timestamp
+        +String externalEventId
+    }
+}
+
+namespace FeesAndCommissions {
+    class FeeRule {
+        +UUID ruleId
+        +FeeCalculationType calculationType
+        +Decimal fixedAmount
+        +Decimal percentage
+        +Decimal minimumFee
+    }
+
+    class Promotion {
+        +UUID promotionId
+        +DateTime startDate
+        +DateTime endDate
+        +Boolean isActive
+    }
+
+    class Commission {
+        +UUID commissionId
+        +Decimal rate
+        +Decimal amount
+        +String status
+        +DateTime creditedAt
+    }
+
+    class PaymentLimitPolicy {
+        +Decimal maxSinglePayment
+        +Decimal basicDailyLimit
+        +Decimal verifiedDailyLimit
+        +Integer maxPaymentsInWindow
+        +Integer velocityWindowSeconds
+        +Integer blockDurationMinutes
+    }
+}
+
+namespace SupportingOperations {
+    class Notification {
+        +UUID notificationId
+        +NotificationChannel channel
+        +NotificationStatus status
+        +Integer retryCount
+        +DateTime createdAt
+    }
+
+    class AuditLog {
+        +UUID logId
+        +String action
+        +String targetType
+        +String targetId
+        +DateTime timestamp
+        +String reason
+    }
+
+    class SettlementBatch {
+        +UUID batchId
+        +Date settlementDate
+        +DateTime receivedAt
+    }
+
+    class SettlementEntry {
+        +UUID entryId
+        +String billerReference
+        +Decimal amount
+        +String paymentResult
+    }
+
+    class ReconciliationReport {
+        +UUID reportId
+        +Date reportDate
+        +String status
+    }
+
+    class ReconciliationDiscrepancy {
+        +UUID discrepancyId
+        +String discrepancyType
+        +Decimal expectedAmount
+        +Decimal actualAmount
+        +String reason
+    }
+
+    class DailyBillerSummary {
+        +Date reportDate
+        +Integer paymentCount
+        +Decimal totalFees
+        +Decimal totalCommissions
+        +Integer failureCount
+    }
+}
+
+namespace ExternalSystems {
+    class SMSServiceProvider {
+        +String providerName
+    }
+}
+
+namespace SharedTypes {
+    class PaymentStatus {
+        <<enumeration>>
+        INITIATED
+        FUNDS_HELD
+        SENT_TO_BILLER
+        COMPLETED
+        FAILED
+        UNKNOWN
+        REJECTED
+        REFUNDED
+    }
+
+    class VerificationLevel {
+        <<enumeration>>
+        BASIC
+        VERIFIED
+    }
+
+    class AccountStatus {
+        <<enumeration>>
+        ACTIVE
+        BLOCKED
+    }
+
+    class LedgerEntryType {
+        <<enumeration>>
+        TOP_UP
+        HOLD
+        CAPTURE
+        RELEASE
+        COMMISSION_CREDIT
+    }
+
+    class TopUpMethod {
+        <<enumeration>>
+        CARD
+        AGENT_CASH
+    }
+
+    class FeeCalculationType {
+        <<enumeration>>
+        FIXED
+        PERCENTAGE
+    }
+
+    class NotificationChannel {
+        <<enumeration>>
+        SMS
+        PUSH
+        EMAIL
+    }
+
+    class NotificationStatus {
+        <<enumeration>>
+        PENDING
+        SENT
+        FAILED
+        UNDELIVERED
+    }
+
+    class CatalogStatus {
+        <<enumeration>>
+        ACTIVE
+        DISABLED
+    }
+
+    class ServiceCategory {
+        <<enumeration>>
+        ELECTRICITY
+        WATER
+        MOBILE_TOP_UP
+    }
+}
+
+User <|-- Customer
+User <|-- Agent
+User <|-- SupportEmployee
+User <|-- PayLinkAdministrator
+
+Customer "1" -- "1" Wallet : owns
+Agent "1" -- "1" Wallet : owns
+
+Wallet "1" *-- "0..*" LedgerEntry : records
+
+Customer "1" -- "0..*" WalletTopUp : makes
+Agent "0..1" -- "0..*" WalletTopUp : assists
+Wallet "1" -- "0..*" WalletTopUp : receives
+WalletTopUp "0..1" -- "0..*" LedgerEntry : creates
+
+Biller "1" *-- "1..*" Service : offers
+Service "1" *-- "1..*" ServiceInputField : requires
+
+Customer "1" -- "0..*" BillInquiry : requests
+Service "1" -- "0..*" BillInquiry : concerns
+BillInquiry "1" -- "0..1" Payment : may result in
+
+Customer "1" -- "0..*" Payment : makes
+Service "1" -- "0..*" Payment : is paid through
+Agent "0..1" -- "0..*" Payment : processes
+Wallet "1" -- "0..*" Payment : funds
+
+Payment "1" *-- "1..*" PaymentEvent : has history
+Payment "0..1" -- "0..*" LedgerEntry : creates
+
+Service "1" *-- "1..*" FeeRule : uses
+FeeRule "1" -- "0..*" Payment : applied to
+Biller "1" *-- "0..*" Promotion : offers
+Payment "0..*" -- "0..1" Promotion : uses
+
+Payment "1" -- "0..1" Commission : generates
+Agent "1" -- "0..*" Commission : receives
+Commission "1" -- "1" LedgerEntry : credited through
+
+PaymentLimitPolicy "1" -- "0..*" Payment : validates
+PayLinkAdministrator "0..*" -- "0..*" PaymentLimitPolicy : configures
+PayLinkAdministrator "0..*" -- "0..*" Biller : manages
+PayLinkAdministrator "0..*" -- "0..*" Service : manages
+PayLinkAdministrator "0..*" -- "0..*" FeeRule : configures
+PayLinkAdministrator "0..*" -- "0..*" Promotion : configures
+
+Customer "1" -- "0..*" Notification : receives
+Payment "1" -- "0..*" Notification : triggers
+
+User "0..1" -- "0..*" AuditLog : performs
+
+SupportEmployee "0..*" -- "0..*" Customer : blocks or unblocks
+SupportEmployee "0..*" -- "0..*" Payment : investigates
+
+Biller "1" -- "0..*" SettlementBatch : submits
+SettlementBatch "1" *-- "1..*" SettlementEntry : contains
+SettlementBatch "1" -- "0..1" ReconciliationReport : produces
+ReconciliationReport "1" *-- "0..*" ReconciliationDiscrepancy : contains
+
+Payment "0..1" -- "0..1" SettlementEntry : matches
+Payment "0..1" -- "0..*" ReconciliationDiscrepancy : relates to
+SettlementEntry "0..1" -- "0..*" ReconciliationDiscrepancy : relates to
+
+Biller "1" -- "0..*" DailyBillerSummary : has
+
+SMSServiceProvider "1" -- "0..*" Notification : delivers SMS
+
+User "1" -- "1" Account : has
