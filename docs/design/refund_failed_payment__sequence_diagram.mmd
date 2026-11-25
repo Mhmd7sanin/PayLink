@@ -1,0 +1,55 @@
+---
+title: "PayLink - Sequence Diagram: Refund a Failed Payment"
+---
+sequenceDiagram
+    autonumber
+
+    participant SRC as Failure source<br/>(see note)
+    participant PS as Payment<br/>Service
+    participant ST as Payment State<br/>(State pattern)
+    participant W as Wallet Service<br/>(Ledger)
+    participant N as Notification<br/>Service
+    actor C as Customer
+    participant DB as Database<br/>+ Audit Log
+
+    Note over SRC: The "biller did not get the money" result can come from:<br/>(a) biller refuses at once (e.g. AquaCo error code),<br/>(b) re-query of an Unknown payment (after 1, 5, 15 min),<br/>(c) asynchronous callback saying "failed" (TopUpNet),<br/>(d) reconciliation: settlement file has no such payment.
+
+    %% ===== Page 1 of 3: receive the failure, move to Failed =====
+    Note over SRC,DB: 1. Receive the failure result
+    SRC->>PS: onBillerResult(paymentRef, FAILED, reason)
+    PS->>DB: load payment by reference (row lock)
+    DB-->>PS: payment (state = SentToBiller or Unknown)
+
+    alt state is SentToBiller or Unknown (transition allowed)
+        Note over SRC,DB: 2. Move to Failed
+        PS->>ST: fail(reason)
+        ST-->>PS: state = Failed
+        PS->>DB: save state = Failed + audit(who = system, why = reason)
+
+        %% ===== Page 2 of 3: release the hold, Refunded, notify the customer =====
+        Note over SRC,DB: 3. Release the hold (refund)
+        PS->>W: releaseHold(paymentRef, 352.50)
+        Note right of W: Same DB transaction as the state change.<br/>The service fee is returned too:<br/>fee income is only credited on completion.
+        W->>DB: ledger: held −352.50, available +352.50
+        W-->>PS: released (total 352.50 EGP)
+        PS->>ST: refund()
+        ST-->>PS: state = Refunded (final)
+        PS->>DB: save state = Refunded + audit
+
+        Note over SRC,DB: 4. Tell the customer
+        PS-)N: publish PaymentFailed(paymentRef, reason) (async)
+        N-)C: SMS + push: "Payment failed: #lt;clear reason#gt;.<br/>352.50 EGP returned to your wallet."
+        opt SMS provider is down
+            N->>N: retry up to 3 times
+            N->>DB: mark message "undelivered" (payment is unaffected)
+        end
+        PS-->>SRC: handled (200 OK)
+
+    %% ===== Page 3 of 3: duplicate or late failure message =====
+    else state is Failed, Refunded or Completed (duplicate or late message)
+        PS->>DB: log "ignored: transition not allowed" + audit
+        PS-->>SRC: 200 OK (no change, no second refund)
+        Note right of PS: Idempotent: a repeated "failed" message never<br/>releases the hold twice. If the biller says "paid" for a<br/>payment PayLink holds as Failed, it is not changed<br/>automatically: reconciliation flags it for support.
+    end
+
+    Note over SRC,DB: Rule: a payment in Unknown is never refunded on a timeout alone.<br/>The refund starts only after the biller has refused it or reconciliation<br/>shows the biller never received it.

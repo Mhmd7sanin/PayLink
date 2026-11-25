@@ -1,0 +1,120 @@
+---
+title: "PayLink - Sequence Diagram: Pay a Bill"
+---
+sequenceDiagram
+    autonumber
+
+    actor C as Customer (Sara)<br/>via Mobile App
+    participant API as Payment API<br/>(REST controller)
+    participant PS as Payment<br/>Service
+    participant FR as Fraud Checks<br/>(Chain)
+    participant FEE as Fee Service<br/>(Strategy)
+    participant W as Wallet Service<br/>(Ledger)
+    participant AD as ElectroCo<br/>Adapter
+    participant B as ElectroCo<br/>(mock biller)
+    participant N as Notification<br/>Service
+    participant DB as Database<br/>+ Audit Log
+
+    %% ===== Page 1 of 5: login, inquiry, fee and total =====
+    Note over C,DB: 1. Login and limits
+    C->>API: login(credentials)
+    API->>DB: load account (verification level, blocked?)
+    DB-->>API: account (BASIC, limit 5,000 EGP/day)
+    API-->>C: access token
+
+    Note over C,DB: 2. Bill inquiry, fee and total
+    C->>API: POST /inquiries {biller=ElectroCo, meterNo}
+    API->>PS: inquire(biller, meterNo)
+    PS->>AD: inquire(meterNo)<br/>(adapter chosen by BillerFactory)
+    AD->>B: GET bill by meter number
+    B-->>AD: bill = 350.00 EGP
+    AD-->>PS: Bill(amount = 350.00 EGP)
+    PS->>FEE: calculateFee(biller, amount, today)
+    Note right of FEE: Strategy: fixed 2.50 for electricity<br/>(0 if a promotion covers this biller today)
+    FEE-->>PS: fee = 2.50 EGP
+    PS-->>API: amount 350.00, fee 2.50, total 352.50
+    API-->>C: show total 352.50 EGP
+
+    %% ===== Page 2 of 5: idempotency and fraud checks =====
+    Note over C,DB: 3. Pay (idempotent)
+    C->>API: POST /payments {inquiryId}<br/>header: Idempotency-Key
+    API->>PS: pay(request, idempotencyKey)
+    PS->>DB: find payment by idempotencyKey
+
+    alt key already used (retry or double tap)
+        DB-->>PS: existing payment
+        PS-->>API: original result (no new payment, no new charge)
+        API-->>C: same response as the first request
+    else new key
+        PS->>DB: create Payment [state = Initiated]<br/>+ audit entry
+
+        Note over C,DB: 4. Fraud checks
+        PS->>FR: check(account, amount)
+        Note right of FR: Chain of Responsibility:<br/>blocked account -> min/max single payment<br/>-> daily limit -> velocity (5 per 60 s)<br/>All values read from configuration
+
+        alt a rule fails
+            FR-->>PS: rejected(reason)
+            PS->>DB: state = Rejected (final) + audit
+            PS-->>API: 422 Rejected + clear reason
+            API-->>C: "Payment rejected: #lt;reason#gt;"
+        else all rules pass
+            FR-->>PS: passed
+
+            %% ===== Page 3 of 5: hold the money and send the payment to the biller =====
+            Note over C,DB: 5. Hold the money
+            PS->>W: holdFunds(wallet, 352.50)
+            Note right of W: One DB transaction with a row lock,<br/>so two simultaneous payments<br/>cannot overspend the wallet
+
+            alt available balance < 352.50
+                W-->>PS: insufficient funds
+                PS->>DB: state = Rejected (final) + audit
+                PS-->>API: 422 Rejected (insufficient funds)
+                API-->>C: "Not enough balance"
+            else funds available
+                W->>DB: ledger: available −352.50, held +352.50
+                W-->>PS: held
+                PS->>DB: state = FundsHeld + audit
+
+                Note over C,DB: 6. Call the biller
+                PS->>DB: state = SentToBiller + audit
+                PS->>AD: pay(reference, 350.00)
+                AD->>B: POST payment (unique reference)<br/>timeout = 10 s (configuration)
+
+                %% ===== Page 4 of 5: biller confirms or refuses =====
+                alt 7a. biller confirms ("paid")
+                    B-->>AD: paid
+                    AD-->>PS: Success
+                    PS->>W: captureHold(352.50)
+                    W->>DB: ledger: held −352.50,<br/>fee income +2.50, payable to ElectroCo +350.00
+                    opt payment made at an agent terminal
+                        PS->>W: credit agent 40% of fee = 1.00
+                        W->>DB: ledger: agent wallet +1.00<br/>(taken from fee income)
+                    end
+                    PS->>DB: state = Completed (final) + audit
+                    PS-)N: publish PaymentCompleted (async)
+                    N-)C: SMS + push notification (receipt)
+                    PS-->>API: 200 Completed
+                    API-->>C: payment receipt
+                else 7b. biller refuses (error code)
+                    B-->>AD: refused(error code)
+                    AD-->>PS: Failure(reason)
+                    PS->>DB: state = Failed + audit(reason)
+                    Note over PS,W: ref: Diagram 2 - Refund a failed payment<br/>(release hold, state = Refunded, notify customer)
+                    PS-->>API: 200 Failed + clear reason
+                    API-->>C: "Payment failed: #lt;reason#gt;, money returned"
+
+                %% ===== Page 5 of 5: biller does not answer in time =====
+                else 7c. no answer within 10 s (e.g. ElectroCo takes 12 s)
+                    B-->>AD: (too late)
+                    AD-->>PS: TimeoutException
+                    PS->>DB: state = Unknown + audit<br/>(money STAYS held, no automatic refund)
+                    PS-->>API: 202 Accepted "being processed"
+                    API-->>C: "Your payment is being processed"
+                    PS->>PS: schedule re-query after 1, 5 and 15 min<br/>(Command pattern)#59; then wait for reconciliation
+                    Note over PS,B: Later, Unknown becomes Completed (biller confirms)<br/>or Failed (biller refuses / reconciliation finds no payment).<br/>Failed continues with Diagram 2.
+                end
+            end
+        end
+    end
+
+    Note over C,DB: Audit: every state change and every money movement above is written to the audit log (who, when, why).<br/>Money uses exact decimal types (BigDecimal / Decimal), never floating point.
