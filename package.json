@@ -1,0 +1,21 @@
+{
+  "name": "paylink",
+  "version": "1.0.0",
+  "description": "PayLink year work project",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test",
+    "lint": "eslint ."
+  },
+  "keywords": [
+    "paylink",
+    "bill-payment"
+  ],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "eslint": "^10.15.0",
+    "globals": "^17.14.0"
+  }
+}
