@@ -1,0 +1,22 @@
+stateDiagram-v2
+    direction TB
+
+    [*] --> Initiated : New payment created
+
+    Initiated --> FundsHeld : Fraud checks pass and wallet has enough funds
+    Initiated --> Rejected : Fraud checks fail or funds are insufficient
+
+    FundsHeld --> SentToBiller : Payment request sent to biller
+
+    SentToBiller --> Completed : Biller confirms payment
+    SentToBiller --> Failed : Biller refuses payment
+    SentToBiller --> Unknown : No response within timeout
+
+    Unknown --> Completed : Biller later confirms via callback, retry, or settlement file
+    Unknown --> Failed : Biller later refuses or reconciliation finds no payment
+
+    Failed --> Refunded : Held amount released to customer wallet
+
+    Completed --> [*]
+    Rejected --> [*]
+    Refunded --> [*]
