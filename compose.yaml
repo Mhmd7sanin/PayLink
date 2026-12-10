@@ -13,41 +13,67 @@ services:
     environment:
       PORT: 3000
       DB_HOST: db
-      DB_PORT: 1433
-      DB_NAME: PayLink
-      DB_USER: sa
-      DB_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-paylink}
+      DB_USER: ${DB_USER:-paylink}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-paylink}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
 
     depends_on:
       db:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
 
   db:
-    image: mcr.microsoft.com/mssql/server:2022-latest
+    image: postgres:16-alpine
 
     container_name: paylink-db
 
     environment:
-      ACCEPT_EULA: "Y"
-      MSSQL_PID: Developer
-      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}
+      POSTGRES_DB: ${DB_NAME:-paylink}
+      POSTGRES_USER: ${DB_USER:-paylink}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
 
     ports:
-      - "1433:1433"
+      - "5432:5432"
 
     volumes:
-      - sqlserver_data:/var/opt/mssql
+      - postgres_data:/var/lib/postgresql/data
 
     healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "bash -c 'echo > /dev/tcp/localhost/1433'"
-        ]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-paylink} -d ${DB_NAME:-paylink}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+
+    container_name: paylink-rabbitmq
+
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-paylink}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
+
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
       timeout: 5s
-      retries: 15
-      start_period: 30s
+      retries: 12
+      start_period: 20s
 
 volumes:
-  sqlserver_data:
+  postgres_data:
+  rabbitmq_data:
