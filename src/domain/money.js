@@ -2,8 +2,9 @@ const Decimal = require("decimal.js");
 
 // Exact EGP money handling. All amounts are decimal.js values,
 // never JavaScript floating-point numbers.
+const MONEY_PLACES = 2;
 
-function parseEGP(value) {
+function toDecimal(value) {
     if (
         value === null ||
         value === undefined ||
@@ -25,7 +26,13 @@ function parseEGP(value) {
         throw new TypeError(`Invalid money amount: ${String(value)}`);
     }
 
-    if (amount.decimalPlaces() > 2) {
+    return amount;
+}
+
+function parseEGP(value) {
+    const amount = toDecimal(value);
+
+    if (amount.decimalPlaces() > MONEY_PLACES) {
         throw new RangeError(`Money amount must have at most 2 decimal places: ${String(value)}`);
     }
 
@@ -33,32 +40,11 @@ function parseEGP(value) {
 }
 
 function roundEGP(value) {
-    if (
-        value === null ||
-        value === undefined ||
-        value === "" ||
-        typeof value === "boolean" ||
-        (typeof value === "object" && !Decimal.isDecimal(value))
-    ) {
-        throw new TypeError(`Invalid money amount: ${String(value)}`);
-    }
-
-    let amount;
-    try {
-        amount = new Decimal(value);
-    } catch {
-        throw new TypeError(`Invalid money amount: ${String(value)}`);
-    }
-
-    if (!amount.isFinite()) {
-        throw new TypeError(`Invalid money amount: ${String(value)}`);
-    }
-
-    return amount.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    return toDecimal(value).toDecimalPlaces(MONEY_PLACES, Decimal.ROUND_HALF_UP);
 }
 
 function formatEGP(value) {
-    return roundEGP(value).toFixed(2);
+    return roundEGP(value).toFixed(MONEY_PLACES);
 }
 
 function addEGP(left, right) {
