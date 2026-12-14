@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PayLink — My Wallet</title>
+  <link rel="icon" href="/assets/img/favicon.svg">
+  <script>try{var t=localStorage.getItem("paylink_theme");document.documentElement.dataset.theme=t==="dark"?"dark":"light";}catch(e){document.documentElement.dataset.theme="light";}</script>
+  <link rel="stylesheet" href="/assets/css/base.css">
+  <link rel="stylesheet" href="/assets/css/layout.css">
+  <link rel="stylesheet" href="/assets/css/components.css">
+  <link rel="stylesheet" href="/assets/css/pages.css">
+</head>
+<body>
+  <div id="siteHeader"></div>
+
+  <main class="page">
+    <section class="card">
+      <div class="section-head">
+        <div>
+          <h2 id="walletTitle">My wallet</h2>
+          <p class="muted" id="walletSubtitle">Balances are calculated from your ledger entries — every movement is listed below.</p>
+        </div>
+        <button type="button" id="refreshWallet" class="secondary">Refresh</button>
+      </div>
+      <div class="balance-grid">
+        <div class="balance-card"><span>Available</span><strong id="availableBalance">—</strong><small>EGP ready to spend</small></div>
+        <div class="balance-card accent"><span>Held</span><strong id="heldBalance">—</strong><small>Reserved for pending payments</small></div>
+      </div>
+
+      <div class="grid two">
+        <form id="topUpForm" class="panel">
+          <h3>Top up by card</h3>
+          <p class="muted">Simulated card payment for demos.</p>
+          <label>Amount (EGP)<input id="topUpAmount" inputmode="decimal" required placeholder="500.00"></label>
+          <button class="primary" type="submit">Top up wallet</button>
+          <p class="form-error" id="topUpError" role="alert"></p>
+          <p class="form-success" id="topUpSuccess" role="status"></p>
+        </form>
+        <form id="agentTopUpForm" class="panel">
+          <h3>Agent cash top-up</h3>
+          <p class="muted">Agents only: credit a customer who paid cash.</p>
+          <label>Customer account ID<input id="agentCustomerId" placeholder="UUID"></label>
+          <label>Amount (EGP)<input id="agentTopUpAmount" inputmode="decimal" placeholder="200.00"></label>
+          <button class="primary" type="submit">Credit customer</button>
+          <p class="form-error" id="agentTopUpError" role="alert"></p>
+          <p class="form-success" id="agentTopUpSuccess" role="status"></p>
+        </form>
+      </div>
+
+      <h3>Transaction history</h3>
+      <div id="transactionsList" class="list"><p class="muted">Loading…</p></div>
+    </section>
+  </main>
+  <script type="module" src="/assets/js/pages/wallet.js"></script>
+</body>
+</html>

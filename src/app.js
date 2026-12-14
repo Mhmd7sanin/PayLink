@@ -8,6 +8,8 @@ const openApiSpec = YAML.parse(
     fs.readFileSync(path.join(__dirname, "..", "docs", "openapi.yaml"), "utf8")
 );
 
+const publicDir = path.join(__dirname, "..", "public");
+
 // Builds the Express application without starting a server,
 // so tests can import and exercise it directly.
 function createApp() {
@@ -24,15 +26,27 @@ function createApp() {
         });
     });
 
-    app.get("/", (req, res) => {
-        res.json({
-            message: "PayLink application is running"
-        });
-    });
+    // Frontend (vanilla pages in public/); serves index.html at /
+    app.use(express.static(publicDir));
 
     app.use((req, res) => {
         res.status(404).json({
-            error: "Not found"
+            error: { code: "NOT_FOUND", message: "Not found" }
+        });
+    });
+
+    // Central error handler: { error: { code, message } } for API errors
+    app.use((error, req, res, next) => {
+        void next; // 4-argument signature marks this as the error handler
+        if (error && error.statusCode && error.code) {
+            return res.status(error.statusCode).json({
+                error: { code: error.code, message: error.message }
+            });
+        }
+
+        console.error("Unhandled error:", error);
+        return res.status(500).json({
+            error: { code: "INTERNAL_ERROR", message: "Internal server error" }
         });
     });
 

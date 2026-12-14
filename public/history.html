@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PayLink — Payment History</title>
+  <link rel="icon" href="/assets/img/favicon.svg">
+  <script>try{var t=localStorage.getItem("paylink_theme");document.documentElement.dataset.theme=t==="dark"?"dark":"light";}catch(e){document.documentElement.dataset.theme="light";}</script>
+  <link rel="stylesheet" href="/assets/css/base.css">
+  <link rel="stylesheet" href="/assets/css/layout.css">
+  <link rel="stylesheet" href="/assets/css/components.css">
+  <link rel="stylesheet" href="/assets/css/pages.css">
+</head>
+<body>
+  <div id="siteHeader"></div>
+
+  <main class="page">
+    <section class="card">
+      <h2>Payment history</h2>
+      <p class="muted">Follow one payment step by step — every status change with its time and duration, like a CI timeline.</p>
+      <form id="paymentSearchForm" class="search-row">
+        <input id="paymentReferenceInput" placeholder="Payment reference, e.g. PAY-20261214-000001" aria-label="Payment reference">
+        <button class="primary" type="submit">Trace payment</button>
+      </form>
+      <p class="form-error" id="historyError" role="alert"></p>
+      <div id="paymentTimeline"><p class="muted">Enter a reference to see its timeline.</p></div>
+    </section>
+  </main>
+  <script type="module" src="/assets/js/pages/history.js"></script>
+</body>
+</html>

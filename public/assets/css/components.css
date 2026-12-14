@@ -1,0 +1,102 @@
+/* Connected-section components: hairline dividers instead of boxed panels. */
+.panel { background: transparent; border: 0; border-top: 1px solid var(--border); border-radius: 0; padding: 20px 0 0; margin-top: 16px; }
+.panel h3, .panel h4 { margin-top: 0; }
+
+label { display: grid; gap: 6px; font-size: 0.88rem; font-weight: 600; margin: 12px 0; }
+input, select, textarea {
+  font: inherit; font-weight: 400; width: 100%; color: var(--ink);
+  padding: 11px 15px; border-radius: 999px; border: 1px solid var(--border); background: var(--input-bg);
+  transition: background-color 0.25s ease, border-color 0.25s ease, color 0.25s ease;
+}
+textarea { border-radius: 14px; font-family: ui-monospace, Consolas, monospace; font-size: 0.86rem; }
+input:focus, select:focus, textarea:focus { outline: 2px solid rgba(109,92,240,0.45); border-color: var(--violet); }
+
+button.primary {
+  border: 0; cursor: pointer; font: inherit; font-weight: 700; color: #fff;
+  background: linear-gradient(135deg, var(--violet-bright), var(--violet-deep));
+  padding: 12px 22px; border-radius: 999px; box-shadow: 0 8px 18px rgba(53,23,175,0.28);
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+button.primary:hover { filter: brightness(1.08); transform: translateY(-1px); }
+button.primary:disabled { opacity: 0.55; cursor: wait; transform: none; }
+button.secondary {
+  border: 1px solid var(--border); background: transparent; color: var(--ink); cursor: pointer; font: inherit; font-weight: 600;
+  padding: 10px 18px; border-radius: 999px; transition: transform 0.15s ease, border-color 0.15s ease;
+}
+button.secondary:hover { border-color: var(--violet); color: var(--violet-deep); transform: translateY(-1px); }
+:root[data-theme="dark"] button.secondary:hover { color: var(--violet-bright); }
+
+.form-error { color: var(--danger); min-height: 1.1em; margin: 8px 0 0; font-size: 0.9rem; }
+.form-success { color: var(--success); min-height: 1.1em; margin: 8px 0 0; font-size: 0.9rem; }
+
+.balance-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin: 18px 0 4px; }
+.balance-card { padding: 8px 20px 8px 0; display: grid; gap: 2px; border-left: 3px solid var(--border); padding-left: 18px; }
+.balance-card + .balance-card { margin-left: 28px; }
+.balance-card span { color: var(--muted); font-weight: 600; font-size: 0.9rem; }
+.balance-card strong { font-size: 1.7rem; letter-spacing: -0.02em; }
+.balance-card small { color: var(--muted); }
+.balance-card.accent { border-left-color: var(--violet); }
+.balance-card.accent strong { color: var(--violet-deep); }
+:root[data-theme="dark"] .balance-card.accent strong { color: var(--violet-bright); }
+
+.list { display: grid; margin-top: 12px; }
+.list-row {
+  border: 0; border-bottom: 1px solid var(--border); border-radius: 0; padding: 13px 2px;
+  display: flex; justify-content: space-between; gap: 14px; align-items: center; flex-wrap: wrap; background: transparent;
+}
+.list-row .amount-pos { color: var(--success); font-weight: 700; }
+.list-row .amount-neg { color: var(--danger); font-weight: 700; }
+.list-row small { color: var(--muted); display: block; line-height: 1.45; }
+
+.chip-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0; }
+.chip { border: 1px solid var(--border); border-radius: 999px; padding: 7px 14px; background: transparent; font-size: 0.9rem; }
+.chip b { color: var(--violet-deep); }
+:root[data-theme="dark"] .chip b { color: var(--violet-bright); }
+
+.status-chip { display: inline-block; border-radius: 999px; padding: 3px 10px; font-size: 0.78rem; font-weight: 700; background: var(--lavender-light); color: var(--violet-deep); }
+:root[data-theme="dark"] .status-chip { color: var(--violet-bright); }
+.status-chip.ok { background: var(--success-bg); color: var(--success); }
+.status-chip.bad { background: var(--danger-bg); color: var(--danger); }
+.status-chip.warn { background: var(--warning-bg); color: var(--warning); }
+
+.quote { margin-top: 22px; border: 0; border-top: 1px solid var(--violet); border-bottom: 1px solid var(--border); border-radius: 0; padding: 18px 0; background: transparent; }
+.quote dl { display: grid; gap: 8px; margin: 10px 0 16px; }
+.quote dl div { display: flex; justify-content: space-between; }
+.quote dt { color: var(--muted); }
+.quote dd { margin: 0; font-weight: 700; }
+.quote-total { border-top: 1px solid var(--border); padding-top: 8px; font-size: 1.1rem; }
+.row-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+.result { margin-top: 22px; border-radius: 0; padding: 16px 0 16px 16px; border: 0; border-left: 4px solid var(--border); border-bottom: 1px solid var(--border); background: transparent; line-height: 1.55; }
+.result.success { border-left-color: var(--success); background: transparent; }
+.result.failure { border-left-color: var(--danger); background: transparent; }
+.result.pending { border-left-color: var(--warning); background: transparent; }
+
+.search-row { display: flex; gap: 10px; margin: 14px 0; flex-wrap: wrap; align-items: center; }
+.search-row input, .search-row select { flex: 1; min-width: 200px; width: auto; }
+
+.timeline { margin-top: 18px; display: grid; }
+.timeline-step { display: grid; grid-template-columns: 34px 1fr auto; gap: 12px; position: relative; padding-bottom: 18px; }
+.timeline-step::before { content: ""; position: absolute; left: 16px; top: 34px; bottom: 0; width: 2px; background: var(--border); }
+.timeline-step:last-child::before { display: none; }
+.timeline-dot {
+  width: 32px; height: 32px; border-radius: 50%; z-index: 1;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--card); border: 2px solid var(--border); font-weight: 800; font-size: 0.85rem;
+}
+.timeline-step.done .timeline-dot { background: var(--success); border-color: var(--success); color: #fff; }
+.timeline-step.current .timeline-dot { background: var(--violet); border-color: var(--violet); color: #fff; animation: pulse 1.4s infinite; }
+.timeline-step.failed .timeline-dot { background: var(--danger); border-color: var(--danger); color: #fff; }
+.timeline-body strong { display: block; }
+.timeline-body small { color: var(--muted); display: block; line-height: 1.45; }
+.timeline-duration { color: var(--muted); font-size: 0.85rem; white-space: nowrap; padding-top: 6px; }
+
+.attempts { margin: 6px 0 0 18px; color: var(--muted); font-size: 0.88rem; line-height: 1.5; }
+.kv-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.92rem; }
+.kv-table th, .kv-table td { border-bottom: 1px solid var(--border); text-align: left; padding: 8px 10px; vertical-align: top; }
+.kv-table th { color: var(--muted); font-weight: 600; }
+
+@media (max-width: 840px) {
+  .balance-grid { grid-template-columns: 1fr; gap: 14px; }
+  .balance-card + .balance-card { margin-left: 0; }
+}

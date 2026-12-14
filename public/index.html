@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PayLink — Pay bills from your wallet</title>
+  <link rel="icon" href="/assets/img/favicon.svg">
+  <script>try{var t=localStorage.getItem("paylink_theme");document.documentElement.dataset.theme=t==="dark"?"dark":"light";}catch(e){document.documentElement.dataset.theme="light";}</script>
+  <link rel="stylesheet" href="/assets/css/base.css">
+  <link rel="stylesheet" href="/assets/css/layout.css">
+  <link rel="stylesheet" href="/assets/css/components.css">
+  <link rel="stylesheet" href="/assets/css/pages.css">
+</head>
+<body>
+  <div id="siteHeader"></div>
+
+  <main class="page">
+    <section class="card home-hero">
+      <div>
+        <img class="home-logo" src="/assets/img/logo.svg" alt="PayLink logo">
+        <p class="eyebrow">Egypt · Electricity · Water · Mobile</p>
+        <h1>Bills paid from one wallet, without the queue.</h1>
+        <p class="lead">Check what you owe, see our fee, then confirm. We hold the money until the biller accepts — if it doesn&rsquo;t, the hold goes straight back to your wallet.</p>
+
+        <div class="home-actions" id="homeSignedOut">
+          <a class="button-link primary-link" href="/register.html">Create your account</a>
+          <a class="button-link secondary" href="/login.html">Log in</a>
+        </div>
+      </div>
+
+      <div class="preview-card" aria-label="Example payment preview">
+        <div class="preview-head">
+          <strong>Example payment</strong>
+          <span class="status-chip ok">Completed</span>
+        </div>
+        <p class="preview-amount">352.50 EGP</p>
+        <p class="muted" style="margin:0">Electricity bill + service fee</p>
+        <div class="preview-row"><span>Bill amount</span><b>350.00 EGP</b></div>
+        <div class="preview-row"><span>Service fee</span><b>2.50 EGP</b></div>
+        <div class="preview-row"><span>Reference</span><b>PAY-DEMO-0001</b></div>
+        <div class="mini-timeline">
+          <div class="mini-step done"><span class="mini-dot">✓</span><span>Funds held securely</span><small>0.4s</small></div>
+          <div class="mini-step done"><span class="mini-dot">✓</span><span>Sent to ElectroCo</span><small>0.8s</small></div>
+          <div class="mini-step done"><span class="mini-dot">✓</span><span>Biller confirmed</span><small>1.2s</small></div>
+          <div class="mini-step current"><span class="mini-dot">3</span><span>Receipt sent</span><small>now</small></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>How PayLink works</h2>
+      <div class="feature-grid" style="margin-top:16px">
+        <article class="feature-card">
+          <h3>1 · Top up once</h3>
+          <p>Top up by card, or hand cash to an agent. Your balance comes from your ledger, entry by entry.</p>
+        </article>
+        <article class="feature-card">
+          <h3>2 · See the real total</h3>
+          <p>Bill inquiry returns the amount due, our exact fee, and the total — before a single piastre moves.</p>
+        </article>
+        <article class="feature-card">
+          <h3>3 · Follow every status</h3>
+          <p>Held → sent → confirmed, with automatic release on failure and re-checks if a biller is slow. No double charges, ever.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Supported billers</h2>
+      <p class="muted">New billers plug in as adapters without changing wallet, fees, or fraud logic.</p>
+      <div id="homeBillers" class="chip-row"><span class="muted">Loading billers…</span></div>
+      <div class="stats-strip" style="margin-top:20px">
+        <div class="stat"><strong>3</strong><span>Billers connected</span></div>
+        <div class="stat"><strong>2.50 EGP</strong><span>Electricity &amp; water fee</span></div>
+        <div class="stat"><strong>0</strong><span>Double charges</span></div>
+        <div class="stat"><strong>Every</strong><span>Movement recorded</span></div>
+      </div>
+    </section>
+
+    <section class="feature-grid">
+      <article class="feature-card">
+        <div class="feature-icon">₤</div>
+        <h3>Money you can trace</h3>
+        <p>Top-ups, holds and refunds are ledger entries. Available and held balances always come from those entries.</p>
+      </article>
+      <article class="feature-card">
+        <div class="feature-icon">✓</div>
+        <h3>Limits checked first</h3>
+        <p>Daily limits, rapid-payment blocks and blocked accounts are checked before money is held — and you get the reason.</p>
+      </article>
+      <article class="feature-card">
+        <div class="feature-icon">!</div>
+        <h3>Support can trace it</h3>
+        <p>Give support a payment reference and they can see each status, notification attempt and reconciliation difference.</p>
+      </article>
+    </section>
+  </main>
+  <script type="module" src="/assets/js/pages/home.js"></script>
+</body>
+</html>

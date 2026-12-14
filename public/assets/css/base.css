@@ -1,0 +1,81 @@
+:root {
+  --bg-a: #b7bff2;
+  --bg-b: #e3e6fb;
+  --ink: #101527;
+  --muted: #667085;
+  --violet: #5847b8;
+  --violet-deep: #3517af;
+  --violet-bright: #6d5cf0;
+  --border: #dfe1f2;
+  --card: #ffffff;
+  --card-2: #fbfaff;
+  --input-bg: #ffffff;
+  --header: #0c1122;
+  --header-2: #131a33;
+  --header-text: #f2f3ff;
+  --header-muted: #9aa3c4;
+  --lavender-light: #eceafd;
+  --success: #137547;
+  --success-bg: #e6f6ee;
+  --danger: #b42318;
+  --danger-bg: #fdecea;
+  --warning: #8a6d00;
+  --warning-bg: #fff7e0;
+  --radius: 20px;
+  --shadow-card: 0 16px 38px rgba(16, 21, 39, 0.13);
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+}
+
+:root[data-theme="dark"] {
+  --bg-a: #070b18;
+  --bg-b: #0d1328;
+  --ink: #eef0ff;
+  --muted: #9aa3c0;
+  --border: #263056;
+  --card: #151b31;
+  --card-2: #11172a;
+  --input-bg: #0d1328;
+  --header: #05070f;
+  --header-2: #0a0f20;
+  --lavender-light: #1d2444;
+  --success-bg: #0f2b1f;
+  --danger-bg: #3a1714;
+  --warning-bg: #332a08;
+  --shadow-card: 0 16px 38px rgba(0, 0, 0, 0.45);
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  color: var(--ink);
+  min-height: 100vh;
+  background:
+    radial-gradient(760px 460px at 8% -5%, rgba(255,255,255,0.55), transparent 60%),
+    radial-gradient(820px 540px at 96% 8%, rgba(88,71,184,0.30), transparent 55%),
+    linear-gradient(160deg, var(--bg-a) 0%, var(--bg-b) 100%);
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+h1, h2, h3, h4 { letter-spacing: -0.015em; }
+h2 { margin: 0 0 6px; font-size: 1.45rem; }
+h3 { margin: 22px 0 8px; font-size: 1.05rem; }
+.muted { color: var(--muted); }
+.hidden { display: none !important; }
+
+:focus-visible { outline: 2px solid var(--violet-bright); outline-offset: 2px; }
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes pulse {
+  0% { box-shadow: 0 0 0 0 rgba(88,71,184,0.35); }
+  70% { box-shadow: 0 0 0 10px rgba(88,71,184,0); }
+  100% { box-shadow: 0 0 0 0 rgba(88,71,184,0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
