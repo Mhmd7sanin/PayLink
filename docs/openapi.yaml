@@ -1,0 +1,1116 @@
+openapi: 3.0.3
+info:
+  title: PayLink API
+  version: 1.0.0
+  description: >
+    Bill-payment and wallet backend. Money is always an exact EGP decimal
+    string with two decimal places (for example "352.50"), never a float.
+    This spec is the contract freeze for Phase 2 module work: endpoint
+    paths, roles and payload shapes below are what module implementations
+    must satisfy. ElectroCo requests are signed and amounts are piasters
+    only inside the ElectroCo adapter; the public API always uses EGP.
+servers:
+  - url: http://localhost:3000
+    description: Local Docker Compose stack
+tags:
+  - name: Accounts and Wallet
+  - name: Biller Catalog
+  - name: Payments
+  - name: Callbacks
+  - name: Administration
+  - name: Reconciliation
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Token returned by POST /auth/login. Role in the token decides endpoint access.
+  parameters:
+    AccountId:
+      name: accountId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    BillerId:
+      name: billerId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    ServiceId:
+      name: serviceId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    PaymentReference:
+      name: paymentReference
+      in: path
+      required: true
+      schema: { type: string }
+      example: PAY-20261210-000001
+    ReportId:
+      name: reportId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Unique per customer. Repeating a request with the same key returns the original result.
+      schema: { type: string, minLength: 1 }
+      example: 9d2f7b2a-3f6d-4c2e-9d4a-1234567890ab
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+    Money:
+      type: string
+      pattern: '^-?[0-9]+\.[0-9]{2}$'
+      description: Exact EGP amount with two decimal places.
+      example: "352.50"
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: INSUFFICIENT_FUNDS }
+            message: { type: string, example: Wallet available balance is insufficient }
+    Role:
+      type: string
+      enum: [CUSTOMER, AGENT, SUPPORT_EMPLOYEE, ADMIN]
+    VerificationLevel:
+      type: string
+      enum: [BASIC, VERIFIED]
+    AccountStatus:
+      type: string
+      enum: [ACTIVE, BLOCKED]
+    Account:
+      type: object
+      required: [accountId, userId, role, accountStatus, createdAt]
+      properties:
+        accountId: { $ref: '#/components/schemas/Uuid' }
+        userId: { $ref: '#/components/schemas/Uuid' }
+        role: { $ref: '#/components/schemas/Role' }
+        accountStatus: { $ref: '#/components/schemas/AccountStatus' }
+        verificationLevel:
+          anyOf:
+            - { $ref: '#/components/schemas/VerificationLevel' }
+            - { type: 'null' }
+        blockedUntil:
+          anyOf:
+            - { type: string, format: date-time }
+            - { type: 'null' }
+        createdAt: { type: string, format: date-time }
+    RegisterRequest:
+      type: object
+      required: [fullName, phone, password]
+      properties:
+        fullName: { type: string, example: Sara Ahmed }
+        phone: { type: string, example: "01000000001" }
+        password: { type: string, format: password, minLength: 8 }
+        role:
+          allOf: [{ $ref: '#/components/schemas/Role' }]
+          default: CUSTOMER
+    LoginRequest:
+      type: object
+      required: [phone, password]
+      properties:
+        phone: { type: string, example: "01000000001" }
+        password: { type: string, format: password }
+    AuthResponse:
+      type: object
+      required: [accessToken, tokenType, account]
+      properties:
+        accessToken: { type: string }
+        tokenType: { type: string, enum: [Bearer] }
+        account: { $ref: '#/components/schemas/Account' }
+    WalletBalance:
+      type: object
+      required: [walletId, currency, availableEGP, heldEGP]
+      properties:
+        walletId: { $ref: '#/components/schemas/Uuid' }
+        currency: { type: string, enum: [EGP] }
+        availableEGP: { $ref: '#/components/schemas/Money' }
+        heldEGP: { $ref: '#/components/schemas/Money' }
+    LedgerEntry:
+      type: object
+      required: [entryId, amountEGP, entryType, createdAt]
+      properties:
+        entryId: { $ref: '#/components/schemas/Uuid' }
+        paymentId:
+          anyOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
+        amountEGP: { $ref: '#/components/schemas/Money' }
+        entryType: { type: string, enum: [TOP_UP, HOLD, CAPTURE, RELEASE, COMMISSION_CREDIT] }
+        description: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    TopUpRequest:
+      type: object
+      required: [amountEGP, method]
+      properties:
+        amountEGP: { $ref: '#/components/schemas/Money' }
+        method: { type: string, enum: [CARD, AGENT_CASH] }
+    TopUpResponse:
+      type: object
+      required: [topUpId, amountEGP, method, status, createdAt]
+      properties:
+        topUpId: { $ref: '#/components/schemas/Uuid' }
+        amountEGP: { $ref: '#/components/schemas/Money' }
+        method: { type: string, enum: [CARD, AGENT_CASH] }
+        status: { type: string, enum: [PENDING, COMPLETED, FAILED] }
+        createdAt: { type: string, format: date-time }
+    CatalogStatus:
+      type: string
+      enum: [ACTIVE, DISABLED]
+    Biller:
+      type: object
+      required: [billerId, billerCode, name, status]
+      properties:
+        billerId: { $ref: '#/components/schemas/Uuid' }
+        billerCode: { type: string, example: ELECTROCO }
+        name: { type: string, example: ElectroCo }
+        status: { $ref: '#/components/schemas/CatalogStatus' }
+        createdAt: { type: string, format: date-time }
+    ServiceCategory:
+      type: string
+      enum: [ELECTRICITY, WATER, MOBILE_TOP_UP]
+    ServiceInputField:
+      type: object
+      required: [fieldKey, fieldName, dataType, isRequired]
+      properties:
+        fieldKey: { type: string, example: meter_number }
+        fieldName: { type: string, example: Meter number }
+        dataType: { type: string, example: TEXT }
+        isRequired: { type: boolean }
+        validationRule: { type: string, nullable: true }
+        displayOrder: { type: integer }
+    Service:
+      type: object
+      required: [serviceId, billerId, name, category, status, inputFields]
+      properties:
+        serviceId: { $ref: '#/components/schemas/Uuid' }
+        billerId: { $ref: '#/components/schemas/Uuid' }
+        name: { type: string, example: Electricity bills }
+        category: { $ref: '#/components/schemas/ServiceCategory' }
+        status: { $ref: '#/components/schemas/CatalogStatus' }
+        description: { type: string, nullable: true }
+        inputFields:
+          type: array
+          items: { $ref: '#/components/schemas/ServiceInputField' }
+    BillerCreateRequest:
+      type: object
+      required: [billerCode, name]
+      properties:
+        billerCode: { type: string, example: NEWCO }
+        name: { type: string, example: New Biller }
+    BillerUpdateRequest:
+      type: object
+      properties:
+        name: { type: string }
+        status: { $ref: '#/components/schemas/CatalogStatus' }
+    ServiceCreateRequest:
+      type: object
+      required: [billerId, name, category]
+      properties:
+        billerId: { $ref: '#/components/schemas/Uuid' }
+        name: { type: string }
+        category: { $ref: '#/components/schemas/ServiceCategory' }
+        description: { type: string, nullable: true }
+        inputFields:
+          type: array
+          items: { $ref: '#/components/schemas/ServiceInputField' }
+    ServiceUpdateRequest:
+      type: object
+      properties:
+        name: { type: string }
+        category: { $ref: '#/components/schemas/ServiceCategory' }
+        status: { $ref: '#/components/schemas/CatalogStatus' }
+        description: { type: string, nullable: true }
+    InquiryRequest:
+      type: object
+      required: [serviceId, input]
+      properties:
+        serviceId: { $ref: '#/components/schemas/Uuid' }
+        input:
+          type: object
+          description: Values keyed by the service input field keys.
+          additionalProperties: { type: string }
+          example: { meter_number: "123456789" }
+    InquiryResponse:
+      type: object
+      required: [inquiryId, serviceId, billAmountEGP, serviceFeeEGP, totalAmountEGP, createdAt]
+      properties:
+        inquiryId: { $ref: '#/components/schemas/Uuid' }
+        serviceId: { $ref: '#/components/schemas/Uuid' }
+        billAmountEGP: { $ref: '#/components/schemas/Money' }
+        serviceFeeEGP: { $ref: '#/components/schemas/Money' }
+        totalAmountEGP: { $ref: '#/components/schemas/Money' }
+        createdAt: { type: string, format: date-time }
+    PaymentStatus:
+      type: string
+      enum: [INITIATED, FUNDS_HELD, SENT_TO_BILLER, COMPLETED, FAILED, UNKNOWN, REJECTED, REFUNDED]
+    PaymentCreateRequest:
+      type: object
+      required: [inquiryId]
+      properties:
+        inquiryId: { $ref: '#/components/schemas/Uuid' }
+        agentAccountId:
+          anyOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
+          description: Set only when an agent pays on behalf of the customer.
+    Payment:
+      type: object
+      required: [paymentId, paymentReference, status, billAmountEGP, serviceFeeEGP, totalAmountEGP, customerAccountId, serviceId, createdAt, updatedAt]
+      properties:
+        paymentId: { $ref: '#/components/schemas/Uuid' }
+        paymentReference: { type: string, example: PAY-20261210-000001 }
+        billerReference: { type: string, nullable: true }
+        status: { $ref: '#/components/schemas/PaymentStatus' }
+        billAmountEGP: { $ref: '#/components/schemas/Money' }
+        serviceFeeEGP: { $ref: '#/components/schemas/Money' }
+        totalAmountEGP: { $ref: '#/components/schemas/Money' }
+        customerAccountId: { $ref: '#/components/schemas/Uuid' }
+        agentAccountId:
+          anyOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
+        serviceId: { $ref: '#/components/schemas/Uuid' }
+        failureReason: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    PaymentEvent:
+      type: object
+      required: [eventId, eventType, newStatus, occurredAt]
+      properties:
+        eventId: { $ref: '#/components/schemas/Uuid' }
+        eventType: { type: string, example: SENT_TO_BILLER }
+        previousStatus: { type: string, nullable: true }
+        newStatus: { $ref: '#/components/schemas/PaymentStatus' }
+        occurredAt: { type: string, format: date-time }
+        details: { type: string, nullable: true }
+    PaymentHistoryResponse:
+      type: object
+      required: [payment, events]
+      properties:
+        payment: { $ref: '#/components/schemas/Payment' }
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/PaymentEvent' }
+    TopUpNetCallbackRequest:
+      type: object
+      required: [paymentReference, result, externalEventId]
+      properties:
+        paymentReference: { type: string }
+        billerReference: { type: string, nullable: true }
+        result: { type: string, enum: [SUCCESS, FAILED] }
+        externalEventId: { type: string, description: Unique per callback; duplicates are ignored and logged. }
+        reason: { type: string, nullable: true }
+    FeeRule:
+      type: object
+      required: [ruleId, serviceId, calculationType, isActive]
+      properties:
+        ruleId: { $ref: '#/components/schemas/Uuid' }
+        serviceId: { $ref: '#/components/schemas/Uuid' }
+        calculationType: { type: string, enum: [FIXED, PERCENTAGE] }
+        fixedAmountEGP:
+          anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+        percentage: { type: string, nullable: true, example: "1.5000" }
+        minimumFeeEGP:
+          anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+        effectiveFrom: { type: string, format: date-time, nullable: true }
+        effectiveTo: { type: string, format: date-time, nullable: true }
+        isActive: { type: boolean }
+    PaymentLimitPolicy:
+      type: object
+      required: [minSinglePaymentEGP, maxSinglePaymentEGP, basicDailyLimitEGP, verifiedDailyLimitEGP, maxPaymentsInWindow, velocityWindowSeconds, blockDurationMinutes, isActive]
+      properties:
+        minSinglePaymentEGP: { $ref: '#/components/schemas/Money' }
+        maxSinglePaymentEGP: { $ref: '#/components/schemas/Money' }
+        basicDailyLimitEGP: { $ref: '#/components/schemas/Money' }
+        verifiedDailyLimitEGP: { $ref: '#/components/schemas/Money' }
+        maxPaymentsInWindow: { type: integer, example: 5 }
+        velocityWindowSeconds: { type: integer, example: 60 }
+        blockDurationMinutes: { type: integer, example: 10 }
+        isActive: { type: boolean }
+    PromotionCreateRequest:
+      type: object
+      required: [billerId, name, startDate, endDate]
+      properties:
+        billerId: { $ref: '#/components/schemas/Uuid' }
+        name: { type: string, example: Eid promotion }
+        startDate: { type: string, format: date-time }
+        endDate: { type: string, format: date-time }
+        isActive: { type: boolean, default: true }
+    SettlementEntryInput:
+      type: object
+      required: [billerReference, amountEGP]
+      properties:
+        billerReference: { type: string }
+        amountEGP: { $ref: '#/components/schemas/Money' }
+        paymentResult: { type: string, nullable: true }
+    SettlementSubmitRequest:
+      type: object
+      required: [billerId, settlementDate, entries]
+      properties:
+        billerId: { $ref: '#/components/schemas/Uuid' }
+        settlementDate: { type: string, format: date, example: "2026-12-10" }
+        fileName: { type: string, nullable: true }
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/SettlementEntryInput' }
+    ReconciliationReport:
+      type: object
+      required: [reportId, batchId, reportDate, status, discrepancies]
+      properties:
+        reportId: { $ref: '#/components/schemas/Uuid' }
+        batchId: { $ref: '#/components/schemas/Uuid' }
+        reportDate: { type: string, format: date }
+        status: { type: string, example: GENERATED }
+        discrepancies:
+          type: array
+          items:
+            type: object
+            required: [discrepancyId, discrepancyType, status]
+            properties:
+              discrepancyId: { $ref: '#/components/schemas/Uuid' }
+              paymentId:
+                anyOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
+              settlementEntryId:
+                anyOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
+              discrepancyType: { type: string, example: PAID_AT_BILLER_MARKED_FAILED }
+              expectedAmountEGP:
+                anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+              actualAmountEGP:
+                anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+              reason: { type: string, nullable: true }
+              status: { type: string, example: OPEN }
+    DailyBillerSummary:
+      type: object
+      required: [reportDate, billers]
+      properties:
+        reportDate: { type: string, format: date }
+        billers:
+          type: array
+          items:
+            type: object
+            required: [billerId, billerCode, paymentCount, totalFeesEGP, totalCommissionsEGP, failureCount]
+            properties:
+              billerId: { $ref: '#/components/schemas/Uuid' }
+              billerCode: { type: string }
+              paymentCount: { type: integer }
+              totalFeesEGP: { $ref: '#/components/schemas/Money' }
+              totalCommissionsEGP: { $ref: '#/components/schemas/Money' }
+              failureCount: { type: integer }
+    NotificationAttempt:
+      type: object
+      required: [attemptId, attemptNumber, result, attemptedAt]
+      properties:
+        attemptId: { $ref: '#/components/schemas/Uuid' }
+        attemptNumber: { type: integer, example: 1 }
+        result: { type: string, enum: [SUCCESS, FAILED] }
+        providerMessageId: { type: string, nullable: true }
+        failureReason: { type: string, nullable: true }
+        attemptedAt: { type: string, format: date-time }
+    NotificationWithAttempts:
+      type: object
+      required: [notificationId, recipientAccountId, eventType, channel, status, message, retryCount, createdAt, attempts]
+      properties:
+        notificationId: { $ref: '#/components/schemas/Uuid' }
+        paymentId:
+          anyOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
+        recipientAccountId: { $ref: '#/components/schemas/Uuid' }
+        eventType: { type: string, example: PAYMENT_COMPLETED }
+        channel: { type: string, enum: [SMS, PUSH, EMAIL] }
+        status: { type: string, enum: [PENDING, SENT, FAILED, UNDELIVERED] }
+        message: { type: string }
+        retryCount: { type: integer }
+        createdAt: { type: string, format: date-time }
+        sentAt:
+          anyOf: [{ type: string, format: date-time }, { type: 'null' }]
+        attempts:
+          type: array
+          items: { $ref: '#/components/schemas/NotificationAttempt' }
+    AuditLogEntry:
+      type: object
+      required: [logId, action, occurredAt]
+      properties:
+        logId: { $ref: '#/components/schemas/Uuid' }
+        actorAccountId:
+          anyOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
+        action: { type: string, example: PAYMENT_COMPLETED }
+        targetType: { type: string, nullable: true }
+        targetId: { type: string, nullable: true }
+        reason: { type: string, nullable: true }
+        details: { type: string, nullable: true }
+        occurredAt: { type: string, format: date-time }
+    SettlementBatchSummary:
+      type: object
+      required: [batchId, billerId, settlementDate, status, receivedAt]
+      properties:
+        batchId: { $ref: '#/components/schemas/Uuid' }
+        billerId: { $ref: '#/components/schemas/Uuid' }
+        settlementDate: { type: string, format: date }
+        status: { type: string, example: PROCESSED }
+        receivedAt: { type: string, format: date-time }
+        reportId:
+          anyOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
+        discrepancyCount: { type: integer, nullable: true }
+    SystemStatus:
+      type: object
+      required: [status, checkedAt, database, rabbitmq]
+      properties:
+        status: { type: string, enum: [OK, DEGRADED] }
+        checkedAt: { type: string, format: date-time }
+        database:
+          type: object
+          required: [status]
+          properties:
+            status: { type: string, enum: [UP, DOWN] }
+            latencyMs: { type: integer, nullable: true }
+        rabbitmq:
+          type: object
+          required: [status, queues]
+          properties:
+            status: { type: string, enum: [UP, DOWN] }
+            queues:
+              type: array
+              items:
+                type: object
+                required: [name, messagesReady, consumers]
+                properties:
+                  name: { type: string }
+                  messagesReady: { type: integer }
+                  consumers: { type: integer }
+  responses:
+    BadRequest:
+      description: Invalid request or domain rule
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Unauthorized:
+      description: Missing or invalid token
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Forbidden:
+      description: Token role may not perform this operation
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+paths:
+  /health:
+    get:
+      tags: [Accounts and Wallet]
+      operationId: getHealth
+      summary: Service health check (also used by the deployment pipeline)
+      security: []
+      responses:
+        '200':
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service]
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: PayLink API }
+  /auth/register:
+    post:
+      tags: [Accounts and Wallet]
+      operationId: register
+      summary: Register a user with BASIC verification (customers)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /auth/login:
+    post:
+      tags: [Accounts and Wallet]
+      operationId: login
+      summary: Log in and receive a bearer token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Authenticated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /accounts/me:
+    get:
+      tags: [Accounts and Wallet]
+      operationId: getMyAccount
+      summary: Current account profile
+      responses:
+        '200':
+          description: Account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /accounts/me/verify:
+    post:
+      tags: [Accounts and Wallet]
+      operationId: verifyMyAccount
+      summary: Upgrade a BASIC customer to VERIFIED (raises daily limit to 30,000 EGP)
+      responses:
+        '200':
+          description: Upgraded account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /accounts/{accountId}/block:
+    post:
+      tags: [Accounts and Wallet]
+      operationId: blockAccount
+      summary: Support only — block an account
+      parameters: [{ $ref: '#/components/parameters/AccountId' }]
+      responses:
+        '200':
+          description: Blocked account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /accounts/{accountId}/unblock:
+    post:
+      tags: [Accounts and Wallet]
+      operationId: unblockAccount
+      summary: Support only — unblock an account
+      parameters: [{ $ref: '#/components/parameters/AccountId' }]
+      responses:
+        '200':
+          description: Active account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /wallets/me/balance:
+    get:
+      tags: [Accounts and Wallet]
+      operationId: getMyBalance
+      summary: Available and held balances, derived from the ledger
+      responses:
+        '200':
+          description: Balance
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WalletBalance' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /wallets/me/transactions:
+    get:
+      tags: [Accounts and Wallet]
+      operationId: listMyTransactions
+      summary: Wallet ledger history
+      responses:
+        '200':
+          description: Ledger entries, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/LedgerEntry' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /wallets/me/topups:
+    post:
+      tags: [Accounts and Wallet]
+      operationId: topUpMyWallet
+      summary: Top up own wallet (simulated card)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TopUpRequest' }
+      responses:
+        '201':
+          description: Top-up recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TopUpResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /wallets/{customerAccountId}/topups:
+    post:
+      tags: [Accounts and Wallet]
+      operationId: agentTopUpCustomerWallet
+      summary: Agent only — cash top-up for a customer
+      parameters: [{ $ref: '#/components/parameters/AccountId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TopUpRequest' }
+      responses:
+        '201':
+          description: Top-up recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TopUpResponse' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /billers:
+    get:
+      tags: [Biller Catalog]
+      operationId: listBillers
+      summary: List active billers and their services
+      responses:
+        '200':
+          description: Billers
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Biller' }
+    post:
+      tags: [Biller Catalog]
+      operationId: createBiller
+      summary: Admin only — add a biller
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BillerCreateRequest' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Biller' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /billers/{billerId}:
+    patch:
+      tags: [Biller Catalog]
+      operationId: updateBiller
+      summary: Admin only — edit a biller
+      parameters: [{ $ref: '#/components/parameters/BillerId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BillerUpdateRequest' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Biller' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /billers/{billerId}/disable:
+    post:
+      tags: [Biller Catalog]
+      operationId: disableBiller
+      summary: Admin only — disable a biller
+      parameters: [{ $ref: '#/components/parameters/BillerId' }]
+      responses:
+        '200':
+          description: Disabled biller
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Biller' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /services:
+    post:
+      tags: [Biller Catalog]
+      operationId: createService
+      summary: Admin only — add a service (with its input fields) to a biller
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServiceCreateRequest' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Service' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /services/{serviceId}:
+    get:
+      tags: [Biller Catalog]
+      operationId: getService
+      summary: Service detail including required input fields
+      parameters: [{ $ref: '#/components/parameters/ServiceId' }]
+      responses:
+        '200':
+          description: Service
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Service' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Biller Catalog]
+      operationId: updateService
+      summary: Admin only — edit a service
+      parameters: [{ $ref: '#/components/parameters/ServiceId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServiceUpdateRequest' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Service' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /inquiries:
+    post:
+      tags: [Payments]
+      operationId: createInquiry
+      summary: Bill inquiry — amount, fee and total before paying
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InquiryRequest' }
+      responses:
+        '200':
+          description: Inquiry result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquiryResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /payments:
+    post:
+      tags: [Payments]
+      operationId: createPayment
+      summary: Pay a bill from the wallet (idempotent)
+      description: >
+        Creates the payment, runs fraud checks, holds amount+fee, calls the
+        biller adapter, then captures on confirmation or releases on failure.
+        A timeout produces status UNKNOWN with HTTP 202. Repeating the same
+        Idempotency-Key for the same customer returns the original payment.
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentCreateRequest' }
+      responses:
+        '200':
+          description: Payment processed (also returned instantly for a repeated idempotency key)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '201':
+          description: Payment created and completed synchronously
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '202':
+          description: Payment is UNKNOWN and still being processed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /payments/{paymentReference}:
+    get:
+      tags: [Payments]
+      operationId: getPaymentByReference
+      summary: Look up a payment by its reference (also used by support)
+      parameters: [{ $ref: '#/components/parameters/PaymentReference' }]
+      responses:
+        '200':
+          description: Payment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /payments/{paymentReference}/history:
+    get:
+      tags: [Payments]
+      operationId: getPaymentHistory
+      summary: Support — full payment history (state events)
+      parameters: [{ $ref: '#/components/parameters/PaymentReference' }]
+      responses:
+        '200':
+          description: Payment with event history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentHistoryResponse' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /callbacks/top-up-net:
+    post:
+      tags: [Callbacks]
+      operationId: topUpNetCallback
+      summary: TopUpNet asynchronous success/failure callback (duplicates ignored and logged)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TopUpNetCallbackRequest' }
+      responses:
+        '200':
+          description: Callback handled (including a duplicate, which changes nothing)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, example: HANDLED }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /admin/fee-rules:
+    get:
+      tags: [Administration]
+      operationId: listFeeRules
+      summary: Admin — list fee rules
+      responses:
+        '200':
+          description: Fee rules
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/FeeRule' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /admin/fee-rules/{ruleId}:
+    patch:
+      tags: [Administration]
+      operationId: updateFeeRule
+      summary: Admin — update a fee rule without redeploying
+      parameters:
+        - name: ruleId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Uuid' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                fixedAmountEGP:
+                  anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+                percentage: { type: string, nullable: true }
+                minimumFeeEGP:
+                  anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+                isActive: { type: boolean }
+      responses:
+        '200':
+          description: Updated rule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FeeRule' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /admin/payment-limits:
+    get:
+      tags: [Administration]
+      operationId: getPaymentLimits
+      summary: Admin — active payment limit policy
+      responses:
+        '200':
+          description: Active policy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentLimitPolicy' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [Administration]
+      operationId: updatePaymentLimits
+      summary: Admin — replace limit values without redeploying
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentLimitPolicy' }
+      responses:
+        '200':
+          description: Updated policy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentLimitPolicy' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /admin/promotions:
+    post:
+      tags: [Administration]
+      operationId: createPromotion
+      summary: Admin — create a fee promotion window for one biller
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PromotionCreateRequest' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [promotionId, billerId, name, startDate, endDate, isActive]
+                properties:
+                  promotionId: { $ref: '#/components/schemas/Uuid' }
+                  billerId: { $ref: '#/components/schemas/Uuid' }
+                  name: { type: string }
+                  startDate: { type: string, format: date-time }
+                  endDate: { type: string, format: date-time }
+                  isActive: { type: boolean }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /reconciliation/settlements:
+    post:
+      tags: [Reconciliation]
+      operationId: submitSettlement
+      summary: Submit one biller daily settlement batch and run comparison
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettlementSubmitRequest' }
+      responses:
+        '201':
+          description: Batch accepted; report generated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReconciliationReport' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /reconciliation/reports/{reportId}:
+    get:
+      tags: [Reconciliation]
+      operationId: getReconciliationReport
+      summary: Support/admin — view a reconciliation report and its flagged differences
+      parameters: [{ $ref: '#/components/parameters/ReportId' }]
+      responses:
+        '200':
+          description: Report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReconciliationReport' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /admin/reports/daily-summary:
+    get:
+      tags: [Administration]
+      operationId: getDailySummary
+      summary: Admin — daily totals per biller (payments, fees, commissions, failures)
+      parameters:
+        - name: date
+          in: query
+          required: false
+          schema: { type: string, format: date, example: "2026-12-10" }
+      responses:
+        '200':
+          description: Daily summary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DailyBillerSummary' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /admin/wallets/{accountId}/transactions:
+    get:
+      tags: [Administration]
+      operationId: adminListWalletTransactions
+      summary: Support/admin — wallet ledger history for any account (Admin Console)
+      parameters: [{ $ref: '#/components/parameters/AccountId' }]
+      responses:
+        '200':
+          description: Ledger entries, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/LedgerEntry' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /admin/payments/{paymentReference}/audit:
+    get:
+      tags: [Administration]
+      operationId: adminListPaymentAudit
+      summary: Support/admin — audit trail (who/when/why) for one payment (Admin Console)
+      parameters: [{ $ref: '#/components/parameters/PaymentReference' }]
+      responses:
+        '200':
+          description: Audit entries, oldest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AuditLogEntry' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /admin/notifications:
+    get:
+      tags: [Administration]
+      operationId: adminListNotifications
+      summary: Support/admin — notifications with attempt history, filterable (Admin Console)
+      parameters:
+        - name: paymentReference
+          in: query
+          required: false
+          schema: { type: string }
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [PENDING, SENT, FAILED, UNDELIVERED] }
+        - name: customerAccountId
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/Uuid' }
+      responses:
+        '200':
+          description: Notifications with their delivery attempts
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/NotificationWithAttempts' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /admin/reconciliation/batches:
+    get:
+      tags: [Administration]
+      operationId: adminListSettlementBatches
+      summary: Support/admin — settlement batches with report links (Admin Console)
+      responses:
+        '200':
+          description: Settlement batches, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SettlementBatchSummary' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /admin/system/status:
+    get:
+      tags: [Administration]
+      operationId: adminGetSystemStatus
+      summary: Admin — aggregated DB/RabbitMQ health for the Admin Console (no secrets, no raw logs)
+      responses:
+        '200':
+          description: Aggregated status (status is DEGRADED when a dependency is down)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SystemStatus' }
+        '403': { $ref: '#/components/responses/Forbidden' }

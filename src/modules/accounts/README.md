@@ -1,0 +1,13 @@
+# Accounts and Wallet module
+
+**Responsibility:** users/accounts/roles, verification levels, wallets, ledger-derived balances, top-ups, holds/capture/release, refunds of holds, audit helper.
+
+**Owns tables:** `app_user`, `account`, `customer`, `wallet`, `ledger_entry`, `wallet_top_up`.
+
+**Public interface:** see `docs/architecture/contracts.md` §2 (accounts block). Transactional wallet functions accept a pg `client` and join the caller’s transaction.
+
+**Key rules:** balances are ledger sums, never stored columns; `holdFunds` row-locks the wallet and must never let available go negative; every money movement writes ledger + audit in the same transaction.
+
+**API:** `/auth/*`, `/accounts/*`, `/wallets/*`, plus Admin Console `GET /admin/wallets/{accountId}/transactions` (see `docs/openapi.yaml`).
+
+**Tests:** unit (balance derivation), integration (register/verify/top-up/block flows), hard cases #4 (with payments).
