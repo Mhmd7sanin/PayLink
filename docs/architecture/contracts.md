@@ -136,7 +136,9 @@ Node `crypto.scrypt`; `POST /auth/login` issues a Bearer token carrying
 summary = `ADMIN`; block/unblock, payment history, reconciliation
 reports = `SUPPORT_EMPLOYEE` or `ADMIN`; agent top-up / pay-on-behalf =
 `AGENT`; callback = biller-shared-secret/signature check per adapter
-contract. Until auth lands, routes must still enforce the same role
+contract. Wallet reads/self top-up/payments = `CUSTOMER` (pay-on-behalf
+also `AGENT`); support/admin accounts have no wallet. Payment history =
+owning customer/agent or `SUPPORT_EMPLOYEE`/`ADMIN`. Until auth lands, routes must still enforce the same role
 checks against a development header — modules must not ship ungated.
 
 ## 3. Events (RabbitMQ, names are contract)
