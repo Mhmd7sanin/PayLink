@@ -17,7 +17,12 @@ const config = {
         port: Number(process.env.RABBITMQ_PORT) || 5672,
         user: process.env.RABBITMQ_USER || "paylink",
         password: process.env.RABBITMQ_PASSWORD || ""
-    }
+    },
+
+    // Token signing for the accounts module. The fallback is for local
+    // development only; always set AUTH_SECRET in any real deployment.
+    authSecret: process.env.AUTH_SECRET || "paylink-dev-secret-change-me",
+    tokenTtlSeconds: Number(process.env.TOKEN_TTL_SECONDS) || 604800
 };
 
 module.exports = config;

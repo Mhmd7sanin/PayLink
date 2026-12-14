@@ -10,4 +10,12 @@
 
 **API:** `/auth/*`, `/accounts/*`, `/wallets/*`, plus Admin Console `GET /admin/wallets/{accountId}/transactions` (see `docs/openapi.yaml`).
 
+**Internal structure (one file per responsibility):**
+`auth/password.js` (scrypt hashing) · `auth/token.js` (HMAC tokens) ·
+`auth/auth.service.js` (register/login) · `users/users.repository.js` +
+`users/users.service.js` (accounts, verification, block/unblock) ·
+`wallets/wallets.repository.js` + `wallets/wallets.service.js` (balances,
+top-ups, hold/capture/release) · `dto.js` · `errors.js` · `transaction.js` ·
+`audit.js` · `routes.js` · `index.js` (public exports used by other modules).
+
 **Tests:** unit (balance derivation), integration (register/verify/top-up/block flows), hard cases #4 (with payments).
