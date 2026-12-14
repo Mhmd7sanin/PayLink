@@ -46,7 +46,7 @@ test("login and register are separate pages", async () => {
 
 test("every app page is served with the shared header placeholder and its own script", async () => {
     const pages = [
-        ["/wallet.html", "availableBalance", "transactionsList", "wallet.js"],
+        ["/wallet.html", "availableBalance", "transactionsList", "verifyButton", "wallet.js"],
         ["/pay.html", "quotePanel", "paymentResult", "pay.js"],
         ["/history.html", "paymentTimeline", "history.js"],
         ["/admin.html", "systemStatus", "notificationsList", "batchesList", "admin.js"]

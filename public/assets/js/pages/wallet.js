@@ -1,7 +1,7 @@
 import { apiRequest } from "../api.js";
 import { $, escapeHtml, setError } from "../ui.js";
 import { initHeader } from "../header.js";
-import { getAccount } from "../session.js";
+import { getAccount, getToken, setSession } from "../session.js";
 
 function renderTransactions(transactions) {
     const box = $("transactionsList");
@@ -70,6 +70,21 @@ async function handleAgentTopUp(event) {
     }
 }
 
+// Upgrades a BASIC customer to VERIFIED via the accounts API.
+async function handleVerify() {
+    $("verifyError").textContent = "";
+    $("verifySuccess").textContent = "";
+    try {
+        const updated = await apiRequest("/accounts/me/verify", { method: "POST", body: {} });
+        setSession({ token: getToken(), account: updated });
+        $("verifyPanel").hidden = true;
+        $("verifySuccess").textContent = "Account verified — daily limit is now 30,000 EGP.";
+        await loadWallet();
+    } catch (error) {
+        $("verifyError").textContent = error.message;
+    }
+}
+
 if (initHeader("wallet")) {
     // Role-shaped wallet: customers top up by card; agents see their
     // commission wallet and the cash-credit form instead.
@@ -80,6 +95,11 @@ if (initHeader("wallet")) {
         $("topUpForm").hidden = true;
     } else {
         $("agentTopUpForm").hidden = true;
+    }
+
+    if (role === "CUSTOMER" && getAccount()?.verificationLevel === "BASIC") {
+        $("verifyPanel").hidden = false;
+        $("verifyButton").addEventListener("click", handleVerify);
     }
 
     $("refreshWallet").addEventListener("click", loadWallet);
