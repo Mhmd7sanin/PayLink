@@ -8,6 +8,7 @@ const openApiSpec = YAML.parse(
     fs.readFileSync(path.join(__dirname, "..", "docs", "openapi.yaml"), "utf8")
 );
 
+const { createAccountsRouter } = require("./modules/accounts");
 const publicDir = path.join(__dirname, "..", "public");
 
 // Builds the Express application without starting a server,
@@ -18,6 +19,8 @@ function createApp() {
     app.use(express.json());
 
     app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(openApiSpec));
+
+    app.use(createAccountsRouter());
 
     app.get("/health", (req, res) => {
         res.json({

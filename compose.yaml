@@ -21,6 +21,7 @@ services:
       RABBITMQ_PORT: 5672
       RABBITMQ_USER: ${RABBITMQ_USER:-paylink}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
+      AUTH_SECRET: ${AUTH_SECRET:-paylink-dev-secret-change-me}
 
     depends_on:
       db:

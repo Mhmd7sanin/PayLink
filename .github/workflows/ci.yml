@@ -9,6 +9,31 @@ jobs:
 
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: paylink
+          POSTGRES_PASSWORD: ci-test-password-123
+          POSTGRES_DB: paylink
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U paylink -d paylink"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DB_HOST: localhost
+      DB_PORT: "5432"
+      DB_USER: paylink
+      DB_PASSWORD: ci-test-password-123
+      DB_NAME: paylink
+      AUTH_SECRET: ci-test-auth-secret
+      RABBITMQ_USER: paylink
+      RABBITMQ_PASSWORD: ci-test-rabbit-password
+
     steps:
 
       - name: Checkout repository
