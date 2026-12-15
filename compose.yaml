@@ -22,11 +22,15 @@ services:
       RABBITMQ_USER: ${RABBITMQ_USER:-paylink}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
       AUTH_SECRET: ${AUTH_SECRET:-paylink-dev-secret-change-me}
+      ELECTROCO_BASE_URL: http://electroco-mock:9101
+      ELECTROCO_TIMEOUT_MS: ${ELECTROCO_TIMEOUT_MS:-10000}
 
     depends_on:
       db:
         condition: service_healthy
       rabbitmq:
+        condition: service_healthy
+      electroco-mock:
         condition: service_healthy
 
   db:
@@ -74,6 +78,32 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
+
+  # ElectroCo v1 mock biller (mocks/electroco/server.js). Stateless and
+  # independent of PostgreSQL; ELECTROCO_MOCK_MODE selects the failure
+  # mode (normal|delay|refuse|http500|malformed) for demos/tests.
+  electroco-mock:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    container_name: paylink-electroco-mock
+
+    command: ["node", "mocks/electroco/server.js"]
+
+    environment:
+      PORT: 9101
+      ELECTROCO_MOCK_MODE: ${ELECTROCO_MOCK_MODE:-normal}
+
+    ports:
+      - "9101:9101"
+
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9101/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
 
 volumes:
   postgres_data:
