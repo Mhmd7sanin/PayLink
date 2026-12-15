@@ -675,7 +675,11 @@ paths:
     get:
       tags: [Biller Catalog]
       operationId: listBillers
-      summary: List active billers and their services
+      summary: List billers (biller data only)
+      description: >
+        Returns biller data only, without nested services; use
+        GET /billers/{billerId}/services for a biller's services.
+        Non-admin callers see ACTIVE billers only; ADMIN also sees DISABLED billers.
       responses:
         '200':
           description: Billers
@@ -684,6 +688,7 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/Biller' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
     post:
       tags: [Biller Catalog]
       operationId: createBiller
@@ -699,7 +704,14 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Biller' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: A biller with this billerCode already exists
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /billers/{billerId}:
     patch:
       tags: [Biller Catalog]
@@ -717,13 +729,36 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Biller' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /billers/{billerId}/services:
+    get:
+      tags: [Biller Catalog]
+      operationId: listServicesByBiller
+      summary: List one biller's services with their input fields
+      description: >
+        Unknown biller returns 404; an existing biller with no services
+        returns 200 with an empty array. Non-admin callers see ACTIVE
+        services of ACTIVE billers only; ADMIN also sees DISABLED services
+        and services of DISABLED billers.
+      parameters: [{ $ref: '#/components/parameters/BillerId' }]
+      responses:
+        '200':
+          description: Services
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Service' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
   /billers/{billerId}/disable:
     post:
       tags: [Biller Catalog]
       operationId: disableBiller
-      summary: Admin only — disable a biller
+      summary: Admin only — disable a biller (status change only, never a delete; safe to repeat)
       parameters: [{ $ref: '#/components/parameters/BillerId' }]
       responses:
         '200':
@@ -731,6 +766,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Biller' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
   /services:
@@ -738,6 +774,10 @@ paths:
       tags: [Biller Catalog]
       operationId: createService
       summary: Admin only — add a service (with its input fields) to a biller
+      description: >
+        The service, all its input fields and the audit record are written
+        in one transaction. inputFields is optional (omitted means none);
+        duplicate fieldKeys in the payload are rejected.
       requestBody:
         required: true
         content:
@@ -749,12 +789,23 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Service' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: A service with this name already exists for this biller
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /services/{serviceId}:
     get:
       tags: [Biller Catalog]
       operationId: getService
       summary: Service detail including required input fields
+      description: >
+        Non-admin callers only see ACTIVE services belonging to ACTIVE
+        billers; ADMIN also sees DISABLED records.
       parameters: [{ $ref: '#/components/parameters/ServiceId' }]
       responses:
         '200':
@@ -762,11 +813,16 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Service' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
     patch:
       tags: [Biller Catalog]
       operationId: updateService
       summary: Admin only — edit a service
+      description: >
+        Updates name, category, status and/or description only; inputFields
+        are not editable through PATCH in this version. Set status to
+        DISABLED to disable (never deletes) or ACTIVE to reactivate.
       parameters: [{ $ref: '#/components/parameters/ServiceId' }]
       requestBody:
         required: true
@@ -779,8 +835,15 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Service' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Another service with this name already exists for this biller
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /inquiries:
     post:
       tags: [Payments]

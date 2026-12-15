@@ -61,13 +61,17 @@ captureHold(client, { walletId, paymentId, billAmountEGP, serviceFeeEGP }) -> vo
 releaseHold(client, { walletId, paymentId, totalEGP })         -> void  // held -> available (refund)
 
 // catalog
-listBillers()                                                  -> Biller[] (ACTIVE only for customers)
-getService(serviceId)                                          -> Service + inputFields
+listBillers()                                                  -> Biller[] (ACTIVE only)
+listServices(billerId)                                         -> Service[] + inputFields (ACTIVE only; unknown/DISABLED biller -> 404 BILLER_NOT_FOUND)
+getService(serviceId)                                          -> Service + inputFields (ACTIVE service under ACTIVE biller only)
 createBiller(actorAccountId, { billerCode, name })             -> Biller
 updateBiller(actorAccountId, billerId, patch)                  -> Biller
 disableBiller(actorAccountId, billerId)                        -> Biller
 createService(actorAccountId, { billerId, name, category, description, inputFields }) -> Service
 updateService(actorAccountId, serviceId, patch)                -> Service
+//   Catalog public reads above return ACTIVE, usable records only and take no
+//   HTTP role. ADMIN read endpoints additionally see DISABLED records via
+//   Catalog-private functions (not exported from catalog/index.js).
 
 // fees (wraps domain/fees with DB-loaded rules)
 getFeeQuote({ serviceId, billAmountEGP, at })                  -> { feeRule, promotion, serviceFeeEGP }  // via domain calculateFee
