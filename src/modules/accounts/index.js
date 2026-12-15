@@ -1,4 +1,6 @@
-const { createAccountsRouter } = require("./routes");
+const { createAccountsRouter, requireAuth } = require("./routes");
+const { writeAudit } = require("./audit");
+const { withTransaction } = require("./transaction");
 const authService = require("./auth/auth.service");
 const usersService = require("./users/users.service");
 const walletsService = require("./wallets/wallets.service");
@@ -10,6 +12,9 @@ const { HttpError } = require("./errors");
 // (e.g. payments will use holdFunds/captureHold/releaseHold).
 module.exports = {
     createAccountsRouter,
+    requireAuth,
+    writeAudit,
+    withTransaction,
     HttpError,
     ...passwordModule,
     ...tokenModule,
