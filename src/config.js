@@ -1,9 +1,23 @@
+
 // Central configuration, read from environment variables.
 // Defaults are for running the app directly on a laptop.
 // Docker Compose overrides these (e.g. DB_HOST=db, RABBITMQ_HOST=rabbitmq).
 
+// ElectroCo biller timeout: must be a positive integer number of
+// milliseconds (the brief's biller timeout); anything else fails fast.
+const electrocoTimeoutMs =
+    process.env.ELECTROCO_TIMEOUT_MS === undefined
+        ? 10000
+        : Number(process.env.ELECTROCO_TIMEOUT_MS);
+
+if (!Number.isInteger(electrocoTimeoutMs) || electrocoTimeoutMs <= 0) {
+    throw new Error(
+        `ELECTROCO_TIMEOUT_MS must be a positive integer, got: ${process.env.ELECTROCO_TIMEOUT_MS}`
+    );
+}
+
 // AQUACO_MOCK_DELAY_MS=0 is a valid value, so presence is checked explicitly
-// instead of relying on `Number(...) || default` (which would discard 0).
+// instead of relying on Number(...) || default (which would discard 0).
 const aquacoMockDelayMs =
     process.env.AQUACO_MOCK_DELAY_MS !== undefined &&
     Number.isFinite(Number(process.env.AQUACO_MOCK_DELAY_MS)) &&
@@ -34,9 +48,15 @@ const config = {
     authSecret: process.env.AUTH_SECRET || "paylink-dev-secret-change-me",
     tokenTtlSeconds: Number(process.env.TOKEN_TTL_SECONDS) || 604800,
 
-    // AquaCo SOAP/XML biller (adapter) and its mock server. Inside Docker
-    // Compose the app uses AQUACO_BASE_URL=http://aquaco-mock:3102 (set in
-    // compose.yaml); on the laptop the default targets the mock on localhost.
+    // ElectroCo biller integration.
+    integrations: {
+        electroco: {
+            baseUrl: process.env.ELECTROCO_BASE_URL || "http://localhost:9101",
+            timeoutMs: electrocoTimeoutMs
+        }
+    },
+
+    // AquaCo SOAP/XML biller and its mock server.
     aquaco: {
         baseUrl: process.env.AQUACO_BASE_URL || "http://localhost:3102",
         timeoutMs: Number(process.env.AQUACO_TIMEOUT_MS) || 10000,
