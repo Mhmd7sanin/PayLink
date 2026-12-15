@@ -1,5 +1,5 @@
-services:
 
+services:
   app:
     build:
       context: .
@@ -22,6 +22,13 @@ services:
       RABBITMQ_USER: ${RABBITMQ_USER:-paylink}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
       AUTH_SECRET: ${AUTH_SECRET:-paylink-dev-secret-change-me}
+
+      ELECTROCO_BASE_URL: http://electroco-mock:9101
+      ELECTROCO_TIMEOUT_MS: ${ELECTROCO_TIMEOUT_MS:-10000}
+
+      AQUACO_BASE_URL: http://aquaco-mock:3102
+      AQUACO_TIMEOUT_MS: ${AQUACO_TIMEOUT_MS:-10000}
+
       TOPUPNET_BASE_URL: http://topupnet-mock:4010
       TOPUPNET_SECRET: ${TOPUPNET_SECRET:?Set TOPUPNET_SECRET in .env}
       TOPUPNET_TIMEOUT_MS: ${TOPUPNET_TIMEOUT_MS:-10000}
@@ -31,15 +38,44 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      electroco-mock:
+        condition: service_healthy
+      aquaco-mock:
+        condition: service_healthy
+      topupnet-mock:
+        condition: service_healthy
 
-    # /health is only served after startup migrations complete (server.js),
-    # so "healthy" also means the schema (incl. migration 005) is applied.
+    # The app becomes healthy only after startup migrations complete.
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3000/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 5s
       timeout: 5s
       retries: 12
       start_period: 15s
+
+  aquaco-mock:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    container_name: paylink-aquaco-mock
+
+    command: ["node", "mocks/aquaco/server.js"]
+
+    ports:
+      - "${AQUACO_MOCK_HOST_PORT:-3102}:3102"
+
+    environment:
+      AQUACO_MOCK_PORT: 3102
+      AQUACO_MOCK_MODE: ${AQUACO_MOCK_MODE:-normal}
+      AQUACO_MOCK_DELAY_MS: ${AQUACO_MOCK_DELAY_MS:-2500}
+
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3102/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
 
   db:
     image: postgres:16-alpine
@@ -87,9 +123,29 @@ services:
       retries: 12
       start_period: 20s
 
-  # TopUpNet mock biller (same image as the app; different command).
-  # Callbacks go to the app's Hassan-owned callback route, which does not
-  # exist yet — until it lands the mock simply logs the failed callback.
+  electroco-mock:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    container_name: paylink-electroco-mock
+
+    command: ["node", "mocks/electroco/server.js"]
+
+    environment:
+      PORT: 9101
+      ELECTROCO_MOCK_MODE: ${ELECTROCO_MOCK_MODE:-normal}
+
+    ports:
+      - "9101:9101"
+
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9101/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
   topupnet-mock:
     build:
       context: .
@@ -108,8 +164,8 @@ services:
       TOPUPNET_MOCK_PORT: 4010
       TOPUPNET_MOCK_MODE: ${TOPUPNET_MOCK_MODE:-accepted-success}
       PAYLINK_CALLBACK_URL: http://app:3000/callbacks/top-up-net
-      TOPUPNET_SECRET: ${TOPUPNET_SECRET:?Set TOPUPNET_SECRET in .env}
       TOPUPNET_CALLBACK_DELAY_MS: ${TOPUPNET_CALLBACK_DELAY_MS:-100}
+      TOPUPNET_SECRET: ${TOPUPNET_SECRET:?Set TOPUPNET_SECRET in .env}
 
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:4010/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -118,9 +174,6 @@ services:
       retries: 12
       start_period: 10s
 
-  # Notifications worker: consumes payment events from RabbitMQ and sends
-  # SMS/push via the worker senders. Depends on a healthy app so startup
-  # migrations (incl. 005 claim columns) have been applied before it runs.
   notifications-worker:
     build:
       context: .

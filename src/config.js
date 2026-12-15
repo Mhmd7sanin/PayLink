@@ -1,6 +1,30 @@
+
 // Central configuration, read from environment variables.
 // Defaults are for running the app directly on a laptop.
 // Docker Compose overrides these (e.g. DB_HOST=db, RABBITMQ_HOST=rabbitmq).
+
+// ElectroCo biller timeout: must be a positive integer number of
+// milliseconds (the brief's biller timeout); anything else fails fast.
+const electrocoTimeoutMs =
+    process.env.ELECTROCO_TIMEOUT_MS === undefined
+        ? 10000
+        : Number(process.env.ELECTROCO_TIMEOUT_MS);
+
+if (!Number.isInteger(electrocoTimeoutMs) || electrocoTimeoutMs <= 0) {
+    throw new Error(
+        `ELECTROCO_TIMEOUT_MS must be a positive integer, got: ${process.env.ELECTROCO_TIMEOUT_MS}`
+    );
+}
+
+// AQUACO_MOCK_DELAY_MS=0 is a valid value, so presence is checked explicitly
+// instead of relying on Number(...) || default (which would discard 0).
+const aquacoMockDelayMs =
+    process.env.AQUACO_MOCK_DELAY_MS !== undefined &&
+    Number.isFinite(Number(process.env.AQUACO_MOCK_DELAY_MS)) &&
+    Number(process.env.AQUACO_MOCK_DELAY_MS) >= 0
+        ? Number(process.env.AQUACO_MOCK_DELAY_MS)
+        : 2500;
+
 const config = {
     port: Number(process.env.PORT) || 3000,
 
@@ -32,7 +56,25 @@ const config = {
     // Token signing for the accounts module. The fallback is for local
     // development only; always set AUTH_SECRET in any real deployment.
     authSecret: process.env.AUTH_SECRET || "paylink-dev-secret-change-me",
-    tokenTtlSeconds: Number(process.env.TOKEN_TTL_SECONDS) || 604800
+    tokenTtlSeconds: Number(process.env.TOKEN_TTL_SECONDS) || 604800,
+
+    // ElectroCo biller integration.
+    integrations: {
+        electroco: {
+            baseUrl: process.env.ELECTROCO_BASE_URL || "http://localhost:9101",
+            timeoutMs: electrocoTimeoutMs
+        }
+    },
+
+    // AquaCo SOAP/XML biller and its mock server.
+    aquaco: {
+        baseUrl: process.env.AQUACO_BASE_URL || "http://localhost:3102",
+        timeoutMs: Number(process.env.AQUACO_TIMEOUT_MS) || 10000,
+        mockPort: Number(process.env.AQUACO_MOCK_PORT) || 3102,
+        mockHostPort: Number(process.env.AQUACO_MOCK_HOST_PORT) || 3102,
+        mockMode: process.env.AQUACO_MOCK_MODE || "normal",
+        mockDelayMs: aquacoMockDelayMs
+    }
 };
 
 module.exports = config;
