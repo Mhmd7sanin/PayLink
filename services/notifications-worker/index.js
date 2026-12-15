@@ -122,6 +122,7 @@ function createNotificationsWorker(dependencies = {}) {
     let reconnectAttempts = 0;
     let recoveryTimer = null;
     let recoveryRunning = false;
+    let recoveryPromise = null;
 
     function routingKeyOf(message) {
         return message?.fields?.routingKey ?? "unknown";
@@ -206,20 +207,24 @@ function createNotificationsWorker(dependencies = {}) {
         }
     }
 
-    async function runRecoveryOnce() {
+    function runRecoveryOnce() {
         if (recoveryRunning) {
-            return;
+            return recoveryPromise ?? Promise.resolve();
         }
 
         recoveryRunning = true;
-        try {
-            const result = await recoverPendingNotifications(handlerDependencies, { limit: recoveryLimit });
-            logger.log(`Notification recovery sweep processed ${result?.recovered ?? 0} notification(s)`);
-        } catch (error) {
-            logger.error(`Notification recovery failed: ${error?.message ?? error}`);
-        } finally {
-            recoveryRunning = false;
-        }
+        recoveryPromise = (async () => {
+            try {
+                const result = await recoverPendingNotifications(handlerDependencies, { limit: recoveryLimit });
+                logger.log(`Notification recovery sweep processed ${result?.recovered ?? 0} notification(s)`);
+            } catch (error) {
+                logger.error(`Notification recovery failed: ${error?.message ?? error}`);
+            } finally {
+                recoveryRunning = false;
+            }
+        })();
+
+        return recoveryPromise;
     }
 
     function stopRecoveryScheduler() {
@@ -340,6 +345,18 @@ function createNotificationsWorker(dependencies = {}) {
     async function stop() {
         stopping = true;
         stopRecoveryScheduler();
+
+        // A sweep already in flight must finish before stop() resolves:
+        // otherwise it can still be querying the database (holding/taking
+        // locks) after shutdown, racing whatever runs next.
+        if (recoveryPromise) {
+            try {
+                await recoveryPromise;
+            } catch {
+                // runRecoveryOnce already logs its own failures.
+            }
+            recoveryPromise = null;
+        }
 
         const activeChannel = channel;
         const activeConnection = connection;

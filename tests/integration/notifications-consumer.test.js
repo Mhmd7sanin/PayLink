@@ -187,6 +187,10 @@ function makeWorker(overrides = {}) {
         repository,
         senders: createLogSenders(),
         getAccountById,
+        // Transport tests stub recovery by default so the worker's startup
+        // sweep issues no stray database queries; recovery-specific tests
+        // override this with their own recording/blocking implementations.
+        recoverPendingNotifications: async () => ({ recovered: 0, notifications: [] }),
         sleep: async () => {},
         retryDelayMs: 0,
         recoveryIntervalMs: 60000,
