@@ -22,12 +22,41 @@ services:
       RABBITMQ_USER: ${RABBITMQ_USER:-paylink}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
       AUTH_SECRET: ${AUTH_SECRET:-paylink-dev-secret-change-me}
+      # Inside Compose the app reaches AquaCo via Docker DNS, not localhost.
+      AQUACO_BASE_URL: http://aquaco-mock:3102
+      AQUACO_TIMEOUT_MS: ${AQUACO_TIMEOUT_MS:-10000}
 
     depends_on:
       db:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      aquaco-mock:
+        condition: service_healthy
+
+  aquaco-mock:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    container_name: paylink-aquaco-mock
+
+    command: ["node", "mocks/aquaco/server.js"]
+
+    ports:
+      - "${AQUACO_MOCK_HOST_PORT:-3102}:3102"
+
+    environment:
+      AQUACO_MOCK_PORT: 3102
+      AQUACO_MOCK_MODE: ${AQUACO_MOCK_MODE:-normal}
+      AQUACO_MOCK_DELAY_MS: ${AQUACO_MOCK_DELAY_MS:-2500}
+
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3102/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
 
   db:
     image: postgres:16-alpine
