@@ -350,6 +350,23 @@ test("5. permanently invalid payloads are ACKed as poison (shape and handler val
     assert.equal(channel.nacked.length, 0);
 
     await worker.stop();
+
+    // PostgreSQL integrity violation (SQLSTATE 23503 FK): also permanent.
+    const fkFailure = new Error("insert or update on table violates foreign key constraint");
+    fkFailure.code = "23503";
+    const fk = stubHandler(() => {
+        throw fkFailure;
+    });
+    const fkRun = makeWorker({ handlePaymentEvent: fk.handler });
+    await fkRun.worker.start();
+    const fkChannel = fkRun.connections[0].channels[0];
+
+    await fkChannel.deliver({ name: "PaymentCompleted", payload: { paymentReference: REFERENCE } });
+
+    assert.equal(fkChannel.acked.length, 1);
+    assert.equal(fkChannel.nacked.length, 0);
+
+    await fkRun.worker.stop();
 });
 
 test("7. with the real handler, an already-SENT notification is not resent on redelivery", async () => {

@@ -22,12 +22,24 @@ services:
       RABBITMQ_USER: ${RABBITMQ_USER:-paylink}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
       AUTH_SECRET: ${AUTH_SECRET:-paylink-dev-secret-change-me}
+      TOPUPNET_BASE_URL: http://topupnet-mock:4010
+      TOPUPNET_SECRET: ${TOPUPNET_SECRET:?Set TOPUPNET_SECRET in .env}
+      TOPUPNET_TIMEOUT_MS: ${TOPUPNET_TIMEOUT_MS:-10000}
 
     depends_on:
       db:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+
+    # /health is only served after startup migrations complete (server.js),
+    # so "healthy" also means the schema (incl. migration 005) is applied.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
 
   db:
     image: postgres:16-alpine
@@ -74,6 +86,75 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
+
+  # TopUpNet mock biller (same image as the app; different command).
+  # Callbacks go to the app's Hassan-owned callback route, which does not
+  # exist yet — until it lands the mock simply logs the failed callback.
+  topupnet-mock:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    container_name: paylink-topupnet-mock
+
+    command: ["node", "mocks/topupnet/server.js"]
+
+    restart: unless-stopped
+
+    ports:
+      - "4010:4010"
+
+    environment:
+      TOPUPNET_MOCK_PORT: 4010
+      TOPUPNET_MOCK_MODE: ${TOPUPNET_MOCK_MODE:-accepted-success}
+      PAYLINK_CALLBACK_URL: http://app:3000/callbacks/top-up-net
+      TOPUPNET_SECRET: ${TOPUPNET_SECRET:?Set TOPUPNET_SECRET in .env}
+      TOPUPNET_CALLBACK_DELAY_MS: ${TOPUPNET_CALLBACK_DELAY_MS:-100}
+
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4010/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  # Notifications worker: consumes payment events from RabbitMQ and sends
+  # SMS/push via the worker senders. Depends on a healthy app so startup
+  # migrations (incl. 005 claim columns) have been applied before it runs.
+  notifications-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    container_name: paylink-notifications-worker
+
+    command: ["node", "services/notifications-worker/index.js"]
+
+    restart: unless-stopped
+
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-paylink}
+      DB_USER: ${DB_USER:-paylink}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-paylink}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
+      NOTIFICATION_RECOVERY_INTERVAL_MS: ${NOTIFICATION_RECOVERY_INTERVAL_MS:-60000}
+      NOTIFICATION_RECOVERY_LIMIT: ${NOTIFICATION_RECOVERY_LIMIT:-20}
+      NOTIFICATION_CLAIM_LEASE_MS: ${NOTIFICATION_CLAIM_LEASE_MS:-30000}
+      NOTIFICATION_RETRY_DELAY_MS: ${NOTIFICATION_RETRY_DELAY_MS:-1000}
+      NOTIFICATION_MAX_ATTEMPTS: ${NOTIFICATION_MAX_ATTEMPTS:-4}
+
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      app:
+        condition: service_healthy
 
 volumes:
   postgres_data:

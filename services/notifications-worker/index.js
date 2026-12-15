@@ -180,7 +180,15 @@ function createNotificationsWorker(dependencies = {}) {
             await handlePaymentEvent({ name: parsed.name, payload: parsed.payload }, handlerDependencies);
             safeAck(message);
         } catch (error) {
-            if (error instanceof TypeError || error instanceof RangeError) {
+            // Permanent failures are ACKed/dropped: validation errors and
+            // PostgreSQL integrity-constraint violations (SQLSTATE 23xxx,
+            // e.g. a payment reference that does not exist) can never
+            // succeed on redelivery. Everything else is treated as
+            // transient and requeued (not lost) after a backoff.
+            const isIntegrityViolation =
+                typeof error?.code === "string" && error.code.startsWith("23");
+
+            if (error instanceof TypeError || error instanceof RangeError || isIntegrityViolation) {
                 logger.error(
                     `Dropping poison notification message (routingKey=${routingKeyOf(message)}): ${error.message}`
                 );
