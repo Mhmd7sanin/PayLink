@@ -325,3 +325,73 @@ test("returns PAYMENT_NOT_FOUND and AMOUNT_MISMATCH in settlement entry order be
         ]
     });
 });
+
+test("reports MISSING_PAYMENT_REFERENCE for an entry without a paymentReference and still reports the COMPLETED payment as missing", () => {
+    const payments = [makePayment()];
+    const settlementEntries = [makeSettlementEntry({ paymentReference: undefined })];
+
+    const result = comparePayments(payments, settlementEntries);
+
+    assert.deepEqual(result, {
+        summary: {
+            totalPayments: 1,
+            totalSettlementEntries: 1,
+            matchedCount: 0,
+            discrepancyCount: 2
+        },
+        matched: [],
+        discrepancies: [
+            {
+                discrepancyType: "MISSING_PAYMENT_REFERENCE",
+                paymentReference: null,
+                billerReference: "EC-000001",
+                expectedAmountEGP: null,
+                actualAmountEGP: "350.00",
+                reason: "Settlement entry is missing paymentReference"
+            },
+            {
+                discrepancyType: "MISSING_SETTLEMENT_ENTRY",
+                paymentReference: "PAY-20261215-000001",
+                billerReference: "EC-000001",
+                expectedAmountEGP: "350.00",
+                actualAmountEGP: null,
+                reason: "Completed payment PAY-20261215-000001 has no settlement entry"
+            }
+        ]
+    });
+});
+
+test("reports MISSING_PAYMENT_REFERENCE for an entry with a null paymentReference and still reports the COMPLETED payment as missing", () => {
+    const payments = [makePayment()];
+    const settlementEntries = [makeSettlementEntry({ paymentReference: null })];
+
+    const result = comparePayments(payments, settlementEntries);
+
+    assert.deepEqual(result, {
+        summary: {
+            totalPayments: 1,
+            totalSettlementEntries: 1,
+            matchedCount: 0,
+            discrepancyCount: 2
+        },
+        matched: [],
+        discrepancies: [
+            {
+                discrepancyType: "MISSING_PAYMENT_REFERENCE",
+                paymentReference: null,
+                billerReference: "EC-000001",
+                expectedAmountEGP: null,
+                actualAmountEGP: "350.00",
+                reason: "Settlement entry is missing paymentReference"
+            },
+            {
+                discrepancyType: "MISSING_SETTLEMENT_ENTRY",
+                paymentReference: "PAY-20261215-000001",
+                billerReference: "EC-000001",
+                expectedAmountEGP: "350.00",
+                actualAmountEGP: null,
+                reason: "Completed payment PAY-20261215-000001 has no settlement entry"
+            }
+        ]
+    });
+});
