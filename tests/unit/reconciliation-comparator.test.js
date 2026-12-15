@@ -361,6 +361,315 @@ test("reports MISSING_PAYMENT_REFERENCE for an entry without a paymentReference 
     });
 });
 
+test("reports DUPLICATE_SETTLEMENT_ENTRY for every occurrence of a duplicated reference on an existing payment and matches none", () => {
+    const payments = [makePayment()];
+    const settlementEntries = [makeSettlementEntry(), makeSettlementEntry()];
+
+    const result = comparePayments(payments, settlementEntries);
+
+    assert.deepEqual(result, {
+        summary: {
+            totalPayments: 1,
+            totalSettlementEntries: 2,
+            matchedCount: 0,
+            discrepancyCount: 2
+        },
+        matched: [],
+        discrepancies: [
+            {
+                discrepancyType: "DUPLICATE_SETTLEMENT_ENTRY",
+                paymentReference: "PAY-20261215-000001",
+                billerReference: "EC-000001",
+                expectedAmountEGP: "350.00",
+                actualAmountEGP: "350.00",
+                reason: "Duplicate settlement entry for payment PAY-20261215-000001"
+            },
+            {
+                discrepancyType: "DUPLICATE_SETTLEMENT_ENTRY",
+                paymentReference: "PAY-20261215-000001",
+                billerReference: "EC-000001",
+                expectedAmountEGP: "350.00",
+                actualAmountEGP: "350.00",
+                reason: "Duplicate settlement entry for payment PAY-20261215-000001"
+            }
+        ]
+    });
+});
+
+test("reports DUPLICATE_SETTLEMENT_ENTRY for duplicated unknown references without PAYMENT_NOT_FOUND", () => {
+    const payments = [];
+    const settlementEntries = [
+        makeSettlementEntry({ paymentReference: "PAY-20261215-999999", billerReference: "EC-999999", amountEGP: "350.00" }),
+        makeSettlementEntry({ paymentReference: "PAY-20261215-999999", billerReference: "EC-999999", amountEGP: "340.00" })
+    ];
+
+    const result = comparePayments(payments, settlementEntries);
+
+    assert.deepEqual(result, {
+        summary: {
+            totalPayments: 0,
+            totalSettlementEntries: 2,
+            matchedCount: 0,
+            discrepancyCount: 2
+        },
+        matched: [],
+        discrepancies: [
+            {
+                discrepancyType: "DUPLICATE_SETTLEMENT_ENTRY",
+                paymentReference: "PAY-20261215-999999",
+                billerReference: "EC-999999",
+                expectedAmountEGP: null,
+                actualAmountEGP: "350.00",
+                reason: "Duplicate settlement entry for payment PAY-20261215-999999"
+            },
+            {
+                discrepancyType: "DUPLICATE_SETTLEMENT_ENTRY",
+                paymentReference: "PAY-20261215-999999",
+                billerReference: "EC-999999",
+                expectedAmountEGP: null,
+                actualAmountEGP: "340.00",
+                reason: "Duplicate settlement entry for payment PAY-20261215-999999"
+            }
+        ]
+    });
+});
+
+test("does not treat paymentReferences differing only by case as duplicates", () => {
+    const payments = [
+        makePayment({ paymentReference: "PAY-20261215-000301", billerReference: "EC-000301" }),
+        makePayment({ paymentReference: "pay-20261215-000301", billerReference: "EC-000301" })
+    ];
+    const settlementEntries = [
+        makeSettlementEntry({ paymentReference: "PAY-20261215-000301", billerReference: "EC-000301" }),
+        makeSettlementEntry({ paymentReference: "pay-20261215-000301", billerReference: "EC-000301" })
+    ];
+
+    const result = comparePayments(payments, settlementEntries);
+
+    assert.deepEqual(result.summary, {
+        totalPayments: 2,
+        totalSettlementEntries: 2,
+        matchedCount: 2,
+        discrepancyCount: 0
+    });
+    assert.deepEqual(result.discrepancies, []);
+});
+
+test("reports BILLER_REFERENCE_MISMATCH when paymentReference and amount match but billerReference differs", () => {
+    const payments = [makePayment()];
+    const settlementEntries = [makeSettlementEntry({ billerReference: "EC-999999" })];
+
+    const result = comparePayments(payments, settlementEntries);
+
+    assert.deepEqual(result, {
+        summary: {
+            totalPayments: 1,
+            totalSettlementEntries: 1,
+            matchedCount: 0,
+            discrepancyCount: 1
+        },
+        matched: [],
+        discrepancies: [
+            {
+                discrepancyType: "BILLER_REFERENCE_MISMATCH",
+                paymentReference: "PAY-20261215-000001",
+                billerReference: "EC-999999",
+                expectedAmountEGP: "350.00",
+                actualAmountEGP: "350.00",
+                reason: "Settlement biller reference EC-999999 does not match payment biller reference EC-000001"
+            }
+        ]
+    });
+});
+
+test("does not report BILLER_REFERENCE_MISMATCH when the payment billerReference is null or absent", () => {
+    const absentBillerPayment = makePayment({
+        paymentReference: "PAY-20261215-000402",
+        billAmountEGP: "200.00",
+        totalAmountEGP: "202.50"
+    });
+    delete absentBillerPayment.billerReference;
+    const payments = [
+        makePayment({ paymentReference: "PAY-20261215-000401", billerReference: null }),
+        absentBillerPayment
+    ];
+    const settlementEntries = [
+        makeSettlementEntry({ paymentReference: "PAY-20261215-000401" }),
+        makeSettlementEntry({
+            paymentReference: "PAY-20261215-000402",
+            amountEGP: "200.00"
+        })
+    ];
+
+    const result = comparePayments(payments, settlementEntries);
+
+    assert.deepEqual(result.summary, {
+        totalPayments: 2,
+        totalSettlementEntries: 2,
+        matchedCount: 2,
+        discrepancyCount: 0
+    });
+    assert.deepEqual(result.discrepancies, []);
+});
+
+test("reports AMOUNT_MISMATCH before BILLER_REFERENCE_MISMATCH when both amount and billerReference differ", () => {
+    const payments = [makePayment()];
+    const settlementEntries = [makeSettlementEntry({ billerReference: "EC-999999", amountEGP: "340.00" })];
+
+    const result = comparePayments(payments, settlementEntries);
+
+    assert.deepEqual(result.matched, []);
+    assert.deepEqual(result.discrepancies, [
+        {
+            discrepancyType: "AMOUNT_MISMATCH",
+            paymentReference: "PAY-20261215-000001",
+            billerReference: "EC-999999",
+            expectedAmountEGP: "350.00",
+            actualAmountEGP: "340.00",
+            reason: "Settlement amount 340.00 does not match bill amount 350.00"
+        },
+        {
+            discrepancyType: "BILLER_REFERENCE_MISMATCH",
+            paymentReference: "PAY-20261215-000001",
+            billerReference: "EC-999999",
+            expectedAmountEGP: "350.00",
+            actualAmountEGP: "340.00",
+            reason: "Settlement biller reference EC-999999 does not match payment biller reference EC-000001"
+        }
+    ]);
+    assert.deepEqual(result.summary, {
+        totalPayments: 1,
+        totalSettlementEntries: 1,
+        matchedCount: 0,
+        discrepancyCount: 2
+    });
+});
+
+test("compares billerReference exactly without case normalization", () => {
+    const payments = [makePayment({ billerReference: "EC-000401" })];
+    const settlementEntries = [makeSettlementEntry({ billerReference: "ec-000401" })];
+
+    const result = comparePayments(payments, settlementEntries);
+
+    assert.deepEqual(result.matched, []);
+    assert.deepEqual(result.discrepancies, [
+        {
+            discrepancyType: "BILLER_REFERENCE_MISMATCH",
+            paymentReference: "PAY-20261215-000001",
+            billerReference: "ec-000401",
+            expectedAmountEGP: "350.00",
+            actualAmountEGP: "350.00",
+            reason: "Settlement biller reference ec-000401 does not match payment biller reference EC-000401"
+        }
+    ]);
+});
+
+test("rejects non-array payments and settlementEntries arguments independently", () => {
+    for (const payments of [null, undefined, {}, "payments"]) {
+        assert.throws(() => comparePayments(payments, []), { name: "TypeError", message: /payments must be an array/ });
+    }
+    for (const settlementEntries of [null, undefined, {}, "entries"]) {
+        assert.throws(() => comparePayments([], settlementEntries), { name: "TypeError", message: /settlementEntries must be an array/ });
+    }
+});
+
+test("rejects null, undefined, and array records on both sides", () => {
+    for (const payments of [[null], [undefined], [[]]]) {
+        assert.throws(() => comparePayments(payments, []), { name: "TypeError", message: /payment must be an object/ });
+    }
+    for (const settlementEntries of [[null], [undefined], [[]]]) {
+        assert.throws(() => comparePayments([], settlementEntries), { name: "TypeError", message: /settlement entry must be an object/ });
+    }
+});
+
+test("rejects empty, whitespace-only, and non-string payment paymentReferences", () => {
+    for (const paymentReference of ["", "   ", 123, null]) {
+        assert.throws(
+            () => comparePayments([makePayment({ paymentReference })], []),
+            { name: "TypeError", message: /paymentReference/ }
+        );
+    }
+});
+
+test("rejects malformed settlement paymentReferences while allowing null and undefined", () => {
+    for (const paymentReference of ["", "   ", 123]) {
+        assert.throws(
+            () => comparePayments([], [makeSettlementEntry({ paymentReference })]),
+            { name: "TypeError", message: /paymentReference/ }
+        );
+    }
+    assert.doesNotThrow(() => comparePayments([], [makeSettlementEntry({ paymentReference: null })]));
+    assert.doesNotThrow(() => comparePayments([], [makeSettlementEntry({ paymentReference: undefined })]));
+});
+
+test("rejects missing, null, blank, whitespace-only, and non-string settlement billerReference values", () => {
+    for (const billerReference of [undefined, null, "", "   ", 123]) {
+        assert.throws(
+            () => comparePayments([], [makeSettlementEntry({ billerReference })]),
+            { name: "TypeError", message: /billerReference/ }
+        );
+    }
+});
+
+test("rejects invalid non-null payment billerReference values", () => {
+    for (const billerReference of ["", "   ", 123]) {
+        assert.throws(
+            () => comparePayments([makePayment({ billerReference })], []),
+            { name: "TypeError", message: /billerReference/ }
+        );
+    }
+});
+
+test("rejects invalid money precision and negative amounts on both sides", () => {
+    assert.throws(
+        () => comparePayments([makePayment({ billAmountEGP: "10.001" })], []),
+        { name: "RangeError", message: /at most 2 decimal places/ }
+    );
+    assert.throws(
+        () => comparePayments([makePayment({ billAmountEGP: "-5.00" })], []),
+        { name: "RangeError", message: /must not be negative/ }
+    );
+    assert.throws(
+        () => comparePayments([], [makeSettlementEntry({ amountEGP: "10.001" })]),
+        { name: "RangeError", message: /at most 2 decimal places/ }
+    );
+    assert.throws(
+        () => comparePayments([], [makeSettlementEntry({ amountEGP: "-1.00" })]),
+        { name: "RangeError", message: /must not be negative/ }
+    );
+});
+
+test("rejects payments with invalid statuses", () => {
+    for (const status of ["NOPE", undefined, null]) {
+        assert.throws(
+            () => comparePayments([makePayment({ status })], []),
+            { name: "TypeError", message: /Invalid payment status/ }
+        );
+    }
+});
+
+test("rejects duplicate paymentReferences in the payments input", () => {
+    assert.throws(
+        () => comparePayments([makePayment(), makePayment()], []),
+        { name: "TypeError", message: /Duplicate paymentReference/ }
+    );
+});
+
+test("ignores paymentResult without validating it", () => {
+    const payments = [makePayment()];
+    const settlementEntries = [makeSettlementEntry({ paymentResult: { unvalidated: true } })];
+
+    const result = comparePayments(payments, settlementEntries);
+
+    assert.deepEqual(result.summary, {
+        totalPayments: 1,
+        totalSettlementEntries: 1,
+        matchedCount: 1,
+        discrepancyCount: 0
+    });
+    assert.deepEqual(result.discrepancies, []);
+});
+
 test("reports MISSING_PAYMENT_REFERENCE for an entry with a null paymentReference and still reports the COMPLETED payment as missing", () => {
     const payments = [makePayment()];
     const settlementEntries = [makeSettlementEntry({ paymentReference: null })];
