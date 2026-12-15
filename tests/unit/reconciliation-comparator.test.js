@@ -158,3 +158,170 @@ test("does not mutate its inputs and returns identical results on repeated calls
     assert.deepEqual(settlementEntries, settlementEntriesBefore);
     assert.deepEqual(secondResult, firstResult);
 });
+
+test("reports PAYMENT_NOT_FOUND for a settlement entry whose paymentReference is not in the provided payments", () => {
+    const payments = [];
+    const settlementEntries = [makeSettlementEntry({
+        paymentReference: "PAY-20261215-999999",
+        billerReference: "EC-999999",
+        amountEGP: "350.00"
+    })];
+
+    const result = comparePayments(payments, settlementEntries);
+
+    assert.deepEqual(result, {
+        summary: {
+            totalPayments: 0,
+            totalSettlementEntries: 1,
+            matchedCount: 0,
+            discrepancyCount: 1
+        },
+        matched: [],
+        discrepancies: [
+            {
+                discrepancyType: "PAYMENT_NOT_FOUND",
+                paymentReference: "PAY-20261215-999999",
+                billerReference: "EC-999999",
+                expectedAmountEGP: null,
+                actualAmountEGP: "350.00",
+                reason: "Settlement entry references unknown payment PAY-20261215-999999"
+            }
+        ]
+    });
+});
+
+test("reports MISSING_SETTLEMENT_ENTRY for a COMPLETED payment with no settlement entry", () => {
+    const payments = [makePayment()];
+    const settlementEntries = [];
+
+    const result = comparePayments(payments, settlementEntries);
+
+    assert.deepEqual(result, {
+        summary: {
+            totalPayments: 1,
+            totalSettlementEntries: 0,
+            matchedCount: 0,
+            discrepancyCount: 1
+        },
+        matched: [],
+        discrepancies: [
+            {
+                discrepancyType: "MISSING_SETTLEMENT_ENTRY",
+                paymentReference: "PAY-20261215-000001",
+                billerReference: "EC-000001",
+                expectedAmountEGP: "350.00",
+                actualAmountEGP: null,
+                reason: "Completed payment PAY-20261215-000001 has no settlement entry"
+            }
+        ]
+    });
+});
+
+test("does not report MISSING_SETTLEMENT_ENTRY for FAILED, REJECTED, and REFUNDED payments absent from settlement", () => {
+    const payments = [
+        makePayment({
+            paymentReference: "PAY-20261215-000101",
+            billerReference: "EC-000101",
+            billAmountEGP: "100.00",
+            totalAmountEGP: "102.50",
+            status: "FAILED"
+        }),
+        makePayment({
+            paymentReference: "PAY-20261215-000102",
+            billerReference: "EC-000102",
+            billAmountEGP: "200.00",
+            totalAmountEGP: "202.50",
+            status: "REJECTED"
+        }),
+        makePayment({
+            paymentReference: "PAY-20261215-000103",
+            billerReference: "EC-000103",
+            billAmountEGP: "75.25",
+            totalAmountEGP: "77.75",
+            status: "REFUNDED"
+        })
+    ];
+    const settlementEntries = [];
+
+    const result = comparePayments(payments, settlementEntries);
+
+    assert.deepEqual(result, {
+        summary: {
+            totalPayments: 3,
+            totalSettlementEntries: 0,
+            matchedCount: 0,
+            discrepancyCount: 0
+        },
+        matched: [],
+        discrepancies: []
+    });
+});
+
+test("returns PAYMENT_NOT_FOUND and AMOUNT_MISMATCH in settlement entry order before MISSING_SETTLEMENT_ENTRY in payment order", () => {
+    const payments = [
+        makePayment({
+            paymentReference: "PAY-20261215-000201",
+            billerReference: "EC-000201",
+            billAmountEGP: "100.00",
+            totalAmountEGP: "102.50",
+            status: "COMPLETED"
+        }),
+        makePayment({
+            paymentReference: "PAY-20261215-000202",
+            billerReference: "EC-000202",
+            billAmountEGP: "200.00",
+            totalAmountEGP: "202.50",
+            status: "COMPLETED"
+        })
+    ];
+    const settlementEntries = [
+        makeSettlementEntry({
+            paymentReference: "PAY-20261215-999998",
+            billerReference: "EC-999998",
+            amountEGP: "350.00"
+        }),
+        makeSettlementEntry({
+            paymentReference: "PAY-20261215-000201",
+            billerReference: "EC-000201",
+            amountEGP: "90.00"
+        })
+    ];
+
+    const result = comparePayments(payments, settlementEntries);
+
+    assert.deepEqual(result, {
+        summary: {
+            totalPayments: 2,
+            totalSettlementEntries: 2,
+            matchedCount: 0,
+            discrepancyCount: 3
+        },
+        matched: [],
+        discrepancies: [
+            {
+                discrepancyType: "PAYMENT_NOT_FOUND",
+                paymentReference: "PAY-20261215-999998",
+                billerReference: "EC-999998",
+                expectedAmountEGP: null,
+                actualAmountEGP: "350.00",
+                reason: "Settlement entry references unknown payment PAY-20261215-999998"
+            },
+            {
+                discrepancyType: "AMOUNT_MISMATCH",
+                paymentReference: "PAY-20261215-000201",
+                billerReference: "EC-000201",
+                expectedAmountEGP: "100.00",
+                actualAmountEGP: "90.00",
+                reason: "Settlement amount 90.00 does not match bill amount 100.00"
+            },
+            {
+                discrepancyType: "MISSING_SETTLEMENT_ENTRY",
+                paymentReference: "PAY-20261215-000202",
+                billerReference: "EC-000202",
+                expectedAmountEGP: "200.00",
+                actualAmountEGP: null,
+                reason: "Completed payment PAY-20261215-000202 has no settlement entry"
+            }
+        ]
+    });
+});
