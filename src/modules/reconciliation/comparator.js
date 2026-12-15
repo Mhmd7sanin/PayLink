@@ -11,12 +11,23 @@ function comparePayments(payments, settlementEntries) {
 
     const matched = [];
     const discrepancies = [];
+    const presentPaymentReferences = new Set();
 
     for (const entry of settlementEntries) {
         const payment = paymentsByReference.get(entry.paymentReference);
         if (!payment) {
+            discrepancies.push({
+                discrepancyType: "PAYMENT_NOT_FOUND",
+                paymentReference: entry.paymentReference,
+                billerReference: entry.billerReference ?? null,
+                expectedAmountEGP: null,
+                actualAmountEGP: formatEGP(parseEGP(entry.amountEGP)),
+                reason: `Settlement entry references unknown payment ${entry.paymentReference}`
+            });
             continue;
         }
+
+        presentPaymentReferences.add(entry.paymentReference);
 
         const expectedAmount = parseEGP(payment.billAmountEGP);
         const actualAmount = parseEGP(entry.amountEGP);
@@ -39,6 +50,21 @@ function comparePayments(payments, settlementEntries) {
                 reason: `Settlement amount ${actualAmountEGP} does not match bill amount ${expectedAmountEGP}`
             });
         }
+    }
+
+    for (const payment of payments) {
+        if (payment.status !== "COMPLETED" || presentPaymentReferences.has(payment.paymentReference)) {
+            continue;
+        }
+
+        discrepancies.push({
+            discrepancyType: "MISSING_SETTLEMENT_ENTRY",
+            paymentReference: payment.paymentReference,
+            billerReference: payment.billerReference ?? null,
+            expectedAmountEGP: formatEGP(parseEGP(payment.billAmountEGP)),
+            actualAmountEGP: null,
+            reason: `Completed payment ${payment.paymentReference} has no settlement entry`
+        });
     }
 
     return {
