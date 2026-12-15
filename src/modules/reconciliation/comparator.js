@@ -14,6 +14,18 @@ function comparePayments(payments, settlementEntries) {
     const presentPaymentReferences = new Set();
 
     for (const entry of settlementEntries) {
+        if (entry.paymentReference === undefined || entry.paymentReference === null) {
+            discrepancies.push({
+                discrepancyType: "MISSING_PAYMENT_REFERENCE",
+                paymentReference: null,
+                billerReference: entry.billerReference ?? null,
+                expectedAmountEGP: null,
+                actualAmountEGP: formatEGP(parseEGP(entry.amountEGP)),
+                reason: "Settlement entry is missing paymentReference"
+            });
+            continue;
+        }
+
         const payment = paymentsByReference.get(entry.paymentReference);
         if (!payment) {
             discrepancies.push({
