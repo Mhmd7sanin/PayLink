@@ -10,6 +10,7 @@ const openApiSpec = YAML.parse(
 
 const { createAccountsRouter } = require("./modules/accounts");
 const { createCatalogRouter } = require("./modules/catalog");
+const { createFeesRouter } = require("./modules/fees");
 const { createNotificationsRouter } = require("./modules/notifications");
 const publicDir = path.join(__dirname, "..", "public");
 
@@ -27,6 +28,7 @@ function createApp({ systemStatusDependencies } = {}) {
 
     app.use(createAccountsRouter());
     app.use(createCatalogRouter());
+    app.use(createFeesRouter());
     app.use(createNotificationsRouter({ systemStatusDependencies }));
 
     app.get("/health", (req, res) => {

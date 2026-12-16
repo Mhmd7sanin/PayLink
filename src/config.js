@@ -1,4 +1,6 @@
 
+const Decimal = require("decimal.js");
+
 // Central configuration, read from environment variables.
 // Defaults are for running the app directly on a laptop.
 // Docker Compose overrides these (e.g. DB_HOST=db, RABBITMQ_HOST=rabbitmq).
@@ -42,6 +44,34 @@ const aquacoMockDelayMs =
         ? Number(process.env.AQUACO_MOCK_DELAY_MS)
         : 2500;
 
+// Agent commission rate (fees module): percentage points, 0 to 100 with at
+// most 4 decimal places (40 means 40%, stored later as 40.0000). Kept as a
+// string so no float arithmetic touches it; validated with Decimal.js and
+// fails fast at startup, like ELECTROCO_TIMEOUT_MS above.
+const agentCommissionRate =
+    process.env.AGENT_COMMISSION_RATE === undefined
+        ? "40"
+        : process.env.AGENT_COMMISSION_RATE.trim();
+
+let agentCommissionRateDecimal;
+try {
+    agentCommissionRateDecimal = new Decimal(agentCommissionRate);
+} catch {
+    agentCommissionRateDecimal = null;
+}
+
+if (
+    !agentCommissionRateDecimal ||
+    !agentCommissionRateDecimal.isFinite() ||
+    agentCommissionRateDecimal.isNegative() ||
+    agentCommissionRateDecimal.greaterThan(100) ||
+    agentCommissionRateDecimal.decimalPlaces() > 4
+) {
+    throw new Error(
+        `AGENT_COMMISSION_RATE must be a decimal between 0 and 100 with at most 4 decimal places, got: ${process.env.AGENT_COMMISSION_RATE}`
+    );
+}
+
 const config = {
     port: Number(process.env.PORT) || 3000,
 
@@ -75,6 +105,10 @@ const config = {
     // development only; always set AUTH_SECRET in any real deployment.
     authSecret: process.env.AUTH_SECRET || "paylink-dev-secret-change-me",
     tokenTtlSeconds: Number(process.env.TOKEN_TTL_SECONDS) || 604800,
+
+    // Agent commission rate in percentage points (string, Decimal-validated
+    // above). Read once at startup: changing it requires an app restart.
+    agentCommissionRate,
 
     // ElectroCo biller integration.
     integrations: {

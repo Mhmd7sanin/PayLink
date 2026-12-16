@@ -44,7 +44,7 @@ Rules:
 
 ## 2. Public service interfaces (signatures to implement)
 
-Money values are `decimal.js` Decimals inside services (see `src/domain/money.js`); EGP strings (`"352.50"`) at API/DB edges.
+Money representation depends on the boundary (see `src/domain/money.js`): pure/internal calculation results (`getFeeQuote.serviceFeeEGP`, `calculateCommission` results) are `decimal.js` Decimals, while admin DTOs and HTTP/DB edges use formatted EGP strings (`"352.50"`). Each Fees function's exact types are documented in the fees block below — do not assume one representation for all of them.
 
 ```js
 // accounts
@@ -73,10 +73,19 @@ updateService(actorAccountId, serviceId, patch)                -> Service
 //   HTTP role. ADMIN read endpoints additionally see DISABLED records via
 //   Catalog-private functions (not exported from catalog/index.js).
 
-// fees (wraps domain/fees with DB-loaded rules)
-getFeeQuote({ serviceId, billAmountEGP, at })                  -> { feeRule, promotion, serviceFeeEGP }  // via domain calculateFee
-listFeeRules() / updateFeeRule(actorAccountId, ruleId, patch)  -> FeeRule(s)   // admin, no redeploy
-createPromotion(actorAccountId, { billerId, name, startDate, endDate, isActive }) -> Promotion
+// fees (src/modules/fees/index.js is the ONLY public surface; the services,
+// repositories and DTO mappers inside the module stay private)
+// Detailed contract: see "Fees module contract details" after this block.
+calculateCommission({ serviceFeeEGP, agentAccountId?, commissionRatePercent? })
+  -> { commissionRatePercent: Decimal, commissionAmountEGP: Decimal, isEligible: boolean }  // sync, pure; Payments records, Accounts credits
+getFeeQuote({ serviceId, billAmountEGP, at? })
+  -> Promise<{ feeRule: FeeRuleDto | null, promotion: PromotionDto | null, serviceFeeEGP: Decimal }>  // via Catalog.getService + domain calculateFee
+listFeeRules()                                                   -> Promise<FeeRuleDto[]>   // admin, incl. inactive rules
+updateFeeRule(actorAccountId, ruleId, patch)                     -> Promise<FeeRuleDto>     // admin, audited tx
+createPromotion(actorAccountId, { billerId, name, startDate, endDate, isActive? })
+  -> Promise<PromotionDto>                                       // admin, audited tx, creation only
+getActivePaymentLimitPolicy()                                    -> Promise<PaymentLimitPolicyDto>  // incl. limitPolicyId; fraud/payments consume
+updatePaymentLimitPolicy(actorAccountId, policy)                 -> Promise<PaymentLimitPolicyDto>  // admin, VERSIONED + audited tx
 
 // fraud (wraps domain/fraud with DB-loaded context)
 evaluateFraud({ account, billAmountEGP, limitPolicy, now })    -> domain result { allowed, code, reason, blockedUntil }
@@ -112,6 +121,128 @@ getDailySummary(date)                                          -> per-biller tot
 // audit (every module that moves money or performs admin actions)
 writeAudit(client, { actorAccountId, paymentId?, action, targetType, targetId, reason, details }) -> void  // same tx
 ```
+
+#### Fees module contract details
+
+Fees owns `fee_rule`, `promotion` and `payment_limit_policy`. Cross-module
+callers import only from `src/modules/fees/index.js` (which also exports
+`createFeesRouter` for `src/app.js`); repositories, internal services and
+DTO mappers are module-private. Admin HTTP routes are `ADMIN`-only
+(`requireAuth("ADMIN")`: anonymous `401`, other roles `403`); the service
+functions below take `actorAccountId` from the authenticated request and
+perform no role checks themselves, following the Catalog convention.
+
+DTO shapes (exact field sets produced by `src/modules/fees/dto.js`; money
+fields are formatted EGP strings, `percentage` is the raw `NUMERIC(9,4)`
+string such as `"1.5000"`, dates are ISO strings or `null`):
+
+- `FeeRuleDto { ruleId, serviceId, calculationType: "FIXED"|"PERCENTAGE",
+  fixedAmountEGP: string|null, percentage: string|null,
+  minimumFeeEGP: string|null, effectiveFrom: string|null,
+  effectiveTo: string|null, isActive: boolean }`
+- `PromotionDto { promotionId, billerId, name, startDate, endDate,
+  isActive }`
+- `PaymentLimitPolicyDto { limitPolicyId, minSinglePaymentEGP,
+  maxSinglePaymentEGP, basicDailyLimitEGP, verifiedDailyLimitEGP,
+  maxPaymentsInWindow, velocityWindowSeconds, blockDurationMinutes,
+  isActive }` (`limitPolicyId` is included because payments store the
+  applied policy id on the payment row.)
+
+**`calculateCommission({ serviceFeeEGP, agentAccountId = null, commissionRatePercent })`**
+(synchronous, pure; no DB/HTTP). Consumer: Payments, on completion of an
+agent-assisted payment (future integration — Payments creates the
+`commission` record, Accounts credits the agent wallet; Fees only
+calculates). `serviceFeeEGP` is a string/Decimal parsed by
+`domain/money.parseEGP` (≤2dp, non-negative). The rate is in **percentage
+points, not a fraction**: `commissionRatePercent` overrides, otherwise the
+`AGENT_COMMISSION_RATE` config value is used (default `"40"` = 40%, later
+stored as `40.0000` in `commission.rate`, never `0.4000`; config is
+Decimal-validated at startup — 0–100, ≤4dp, fail-fast — and changing the
+env var requires an application restart). Amount =
+`roundEGP(serviceFee × rate / 100)`, rounded half-up exactly once, all
+Decimal math. Missing/null/empty/whitespace-only `agentAccountId` →
+`isEligible: false` and a zero amount (rate still returned). Errors are
+typed domain-style throws, not `HttpError`: `TypeError` for invalid
+rate/fee or a non-string non-null `agentAccountId`; `RangeError` for
+negative fee/rate, rate >100, rate >4dp, or fee >2dp.
+
+**`getFeeQuote({ serviceId, billAmountEGP, at = new Date() })`** (async).
+Consumer: Payments inquiry/payment flow (future integration). Resolves the
+service and its `billerId` through Catalog's public `getService(serviceId)`,
+loads the effective fee rule by service + calculation time (active; NULL
+`effective_from`/`effective_to` are open-ended; latest `effective_from`
+wins with `NULLS LAST`, `rule_id ASC` tie-break) and the applicable active
+promotion by biller (inclusive `start_date ≤ at ≤ end_date`; latest
+`start_date` wins, `promotion_id ASC` tie-break), maps rows privately into
+the exact `domain/fees.calculateFee` shapes, and delegates all math to the
+domain. Returns `serviceFeeEGP` as a **Decimal** (the exception to the
+DTO-string rule — it is an internal service result, not an HTTP DTO);
+`feeRule`/`promotion` are DTOs or `null`. An active promotion zeroes the
+fee and is allowed **without** a fee rule (`feeRule: null`, zero fee —
+preserved domain behavior). With neither an applicable promotion nor a
+valid rule there is **no hardcoded fallback**: `500 FEE_RULE_NOT_FOUND`.
+Errors: `400 INVALID_AMOUNT` (invalid/negative amount), `400
+VALIDATION_ERROR` (invalid `at`), `404 SERVICE_NOT_FOUND` propagated from
+Catalog (unknown/DISABLED service or service of a DISABLED biller).
+
+**`listFeeRules()`** (async). Consumer: Fees admin routes only. Returns
+**all** rules including inactive ones, ordered `service_id ASC,
+effective_from DESC NULLS LAST, rule_id ASC`, as `FeeRuleDto[]`. No
+expected domain errors.
+
+**`updateFeeRule(actorAccountId, ruleId, patch)`** (async). Consumer: Fees
+admin routes only. Only `fixedAmountEGP`, `percentage`, `minimumFeeEGP`,
+`isActive` may be patched — `calculationType`, `serviceId`, effective
+window and `ruleId` are immutable here, unknown fields and empty patches
+are rejected. Type-specific validation against the rule's existing
+`calculationType`: a FIXED rule accepts `fixedAmountEGP`/`isActive` only
+(`percentage`/`minimumFeeEGP` rejected as irrelevant); a PERCENTAGE rule
+accepts `percentage`/`minimumFeeEGP`/`isActive` only (`fixedAmountEGP`
+rejected); the **resulting** configuration must stay valid (the type's
+required amount cannot be cleared to `null`; `minimumFeeEGP: null` clears
+the minimum). Money must be strings (or `null`), ≥0, ≤2dp; percentage a
+decimal string ≥0 with ≤4dp (its `NUMERIC(9,4)` representation is
+preserved, never float-parsed); `isActive` must be boolean. The row is
+locked `FOR UPDATE` and updated with its `FEE_RULE_UPDATED` audit row in
+one transaction (audit failure rolls back). Errors: `400
+VALIDATION_ERROR` (including malformed UUIDs — never an unhandled pg
+error), `404 FEE_RULE_NOT_FOUND` (unknown UUID), `500 FEE_RULE_INVALID`
+only if a stored row has an unsupported `calculationType`.
+
+**`createPromotion(actorAccountId, { billerId, name, startDate, endDate, isActive = true })`**
+(async). Consumer: Fees admin routes only. **Creation only** — there is no
+promotion update/delete/list operation. Validates: unexpected/missing
+fields, biller UUID syntax (`400 VALIDATION_ERROR`), non-empty trimmed
+`name`, valid dates with `endDate > startDate`, boolean `isActive`
+(defaults to `true` only when omitted; explicit `null` is invalid).
+Biller existence is enforced by the `promotion_biller_id_fkey` foreign
+key: a genuinely nonexistent biller returns `404 BILLER_NOT_FOUND`, while
+an existing DISABLED biller is **accepted** (promotion dormant until the
+biller is active). Insert + `PROMOTION_CREATED` audit share one
+transaction. Boundaries are inclusive at quote time (see `getFeeQuote`).
+
+**`getActivePaymentLimitPolicy()`** (async). Consumers: Fraud (future —
+maps the DTO into `domain/fraud`'s limit-policy shape) and Payments
+(future — stores `limitPolicyId` on the payment). Returns the single
+active policy DTO. If none is active: `500
+PAYMENT_LIMIT_POLICY_NOT_FOUND` (missing server configuration, not a 404).
+
+**`updatePaymentLimitPolicy(actorAccountId, policy)`** (async). Consumer:
+Fees admin routes only. The policy is **versioned**: under a
+transaction-level advisory lock (serializing even when no active row
+exists), the previous active version is deactivated — never overwritten
+or deleted, since payments may reference its id — and a new active
+version is inserted with its `PAYMENT_LIMIT_POLICY_UPDATED` audit row in
+the same transaction (audit also records the previous policy id and
+before/after values in `details`). A successful PUT always leaves
+exactly one active policy, including recovery when none was active;
+`isActive: false` is rejected (`400 VALIDATION_ERROR` — deactivation via
+PUT is not supported). The complete policy is required (no missing or
+unexpected fields): money fields are exact-decimal strings ≥0 with ≤2dp;
+`minSinglePaymentEGP ≤ maxSinglePaymentEGP`; both daily limits > 0;
+`verifiedDailyLimitEGP ≥ basicDailyLimitEGP`; the three window/block
+fields must be positive integers (no string coercion). All validation
+failures are `400 VALIDATION_ERROR` and leave the DB unchanged.
 
 ### Admin Console read APIs (added to scope 2026-12-14)
 
@@ -175,7 +306,8 @@ Money fields in events are EGP strings with two decimals. Consumers must be idem
 - **Errors:** API errors are `{ "error": { "code": "...", "message": "..." } }` with codes like `INSUFFICIENT_FUNDS`, `IDEMPOTENCY_REPLAY`, `FRAUD_REJECTED`, `BILLER_REFUSED`, `PAYMENT_UNKNOWN`. Domain throws stay typed (`TypeError`/`RangeError`/`Error` with messages) and are mapped at the route layer.
 - **Money:** EGP strings/decimals only outside integrations; ElectroCo v2 piasters + HMAC signing exist only inside `integrations/electroco/` (and its mock). This is the change-request boundary.
 - **Config:** all limits/fees/timeouts (10s biller timeout, retry delays 1/5/15 min, velocity values) come from DB config (`payment_limit_policy`, `fee_rule`, env for timeouts) — never hardcoded in services. Seeded defaults match brief §2.6.
-- **Determinism for tests:** services accept an injectable `now` where time matters (fraud, promotion, retries) and adapters are injectable into payments, so hard-case tests never sleep real minutes.
+- **Determinism for tests:** services accept an injectable clock where time matters (`now` for fraud/retries; `at` for fees fee-quote and promotion selection) and adapters are injectable into payments, so hard-case tests never sleep real minutes.
+- **Fees error codes:** `VALIDATION_ERROR` (400, admin/quote input validation), `INVALID_AMOUNT` (400, fee-quote amount), `SERVICE_NOT_FOUND` (404, propagated from Catalog), `FEE_RULE_NOT_FOUND` (404 on update of an unknown rule; 500 from `getFeeQuote` when no valid rule/promotion exists), `FEE_RULE_INVALID` (500, corrupt stored rule type), `PAYMENT_LIMIT_POLICY_NOT_FOUND` (500, no active policy), `BILLER_NOT_FOUND` (404, promotion for a nonexistent biller).
 - **IDs:** internal UUIDs in paths; payments also carry unique human `paymentReference` (`PAY-...`) used by support search and biller calls.
 - **Admin Console boundary:** web admin pages are read-only observability plus the already-contracted business controls (block/unblock, biller disable, fee/limit/promotion edits, settlement submission). They must not expose env values, credentials, raw Docker/container logs, or host control; system health is the aggregated `GET /admin/system/status` only. Deep debugging (psql, RabbitMQ UI, container logs, automated tests) remains a developer activity — the console is the demo/support surface, not a replacement for tests.
 
