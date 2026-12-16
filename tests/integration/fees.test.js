@@ -1532,3 +1532,376 @@ test("public updatePaymentLimitPolicy validates and maps errors directly", async
     assert.equal(updated.blockDurationMinutes, 20);
     assert.equal(updated.isActive, true);
 });
+
+// --- Milestone 5: promotions administration ------------------------------------
+
+const SEED_PROMOTION_ID = "50000000-0000-4000-8000-000000000001";
+
+function validPromotion(overrides = {}) {
+    return {
+        billerId: SEED.electrocoBillerId,
+        name: "December promo",
+        startDate: "2026-12-01T00:00:00Z",
+        endDate: "2026-12-31T00:00:00Z",
+        isActive: true,
+        ...overrides
+    };
+}
+
+async function countPromotions() {
+    const result = await testPool.query("SELECT COUNT(*)::int AS count FROM promotion");
+    return result.rows[0].count;
+}
+
+async function getPromotionRow(promotionId) {
+    const result = await testPool.query(
+        `SELECT promotion_id, biller_id, name, start_date, end_date, is_active
+         FROM promotion WHERE promotion_id = $1`,
+        [promotionId]
+    );
+    return result.rows[0] || null;
+}
+
+test("ADMIN can create an active promotion (201, correct DTO, persisted row)", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const response = await request(app)
+        .post("/admin/promotions")
+        .set(authHeader(admin))
+        .send(validPromotion())
+        .expect(201);
+
+    assert.ok(response.body.promotionId);
+    createdPromotionIds.push(response.body.promotionId);
+    assert.equal(response.body.billerId, SEED.electrocoBillerId);
+    assert.equal(response.body.name, "December promo");
+    assert.equal(response.body.startDate, "2026-12-01T00:00:00.000Z");
+    assert.equal(response.body.endDate, "2026-12-31T00:00:00.000Z");
+    assert.equal(response.body.isActive, true);
+
+    const row = await getPromotionRow(response.body.promotionId);
+    assert.ok(row);
+    assert.equal(row.biller_id, SEED.electrocoBillerId);
+    assert.equal(row.name, "December promo");
+    assert.equal(new Date(row.start_date).toISOString(), "2026-12-01T00:00:00.000Z");
+    assert.equal(new Date(row.end_date).toISOString(), "2026-12-31T00:00:00.000Z");
+    assert.equal(row.is_active, true);
+    assert.equal(await countPromotions(), 2);
+});
+
+test("ADMIN can create an inactive promotion, and omitted isActive defaults to true", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const inactive = await request(app)
+        .post("/admin/promotions")
+        .set(authHeader(admin))
+        .send(validPromotion({ name: "Inactive promo", isActive: false }))
+        .expect(201);
+    createdPromotionIds.push(inactive.body.promotionId);
+    assert.equal(inactive.body.isActive, false);
+    assert.equal((await getPromotionRow(inactive.body.promotionId)).is_active, false);
+
+    const body = validPromotion({ name: "Default active promo" });
+    delete body.isActive;
+    const defaulted = await request(app)
+        .post("/admin/promotions")
+        .set(authHeader(admin))
+        .send(body)
+        .expect(201);
+    createdPromotionIds.push(defaulted.body.promotionId);
+    assert.equal(defaulted.body.isActive, true);
+    assert.equal((await getPromotionRow(defaulted.body.promotionId)).is_active, true);
+});
+
+test("newly created active promotion zeroes getFeeQuote and returns its reference", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const created = await request(app)
+        .post("/admin/promotions")
+        .set(authHeader(admin))
+        .send(validPromotion())
+        .expect(201);
+    createdPromotionIds.push(created.body.promotionId);
+
+    const quote = await fees.getFeeQuote({
+        serviceId: SEED.electrocoServiceId,
+        billAmountEGP: "350.00",
+        at: NOW
+    });
+    assertFee(quote, "0.00");
+    assert.equal(quote.promotion.promotionId, created.body.promotionId);
+    assert.equal(quote.feeRule.ruleId, SEED.electrocoRuleId);
+});
+
+test("inactive, future and expired API-created promotions do not affect the normal fee", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const inactive = await request(app)
+        .post("/admin/promotions")
+        .set(authHeader(admin))
+        .send(validPromotion({ name: "Inactive", isActive: false }))
+        .expect(201);
+    createdPromotionIds.push(inactive.body.promotionId);
+
+    const future = await request(app)
+        .post("/admin/promotions")
+        .set(authHeader(admin))
+        .send(validPromotion({
+            name: "Future",
+            startDate: "2027-01-01T00:00:00Z",
+            endDate: "2027-01-31T00:00:00Z"
+        }))
+        .expect(201);
+    createdPromotionIds.push(future.body.promotionId);
+
+    const expired = await request(app)
+        .post("/admin/promotions")
+        .set(authHeader(admin))
+        .send(validPromotion({
+            name: "Expired",
+            startDate: "2026-11-01T00:00:00Z",
+            endDate: "2026-11-30T00:00:00Z"
+        }))
+        .expect(201);
+    createdPromotionIds.push(expired.body.promotionId);
+
+    const quote = await fees.getFeeQuote({
+        serviceId: SEED.electrocoServiceId,
+        billAmountEGP: "350.00",
+        at: NOW
+    });
+    assertFee(quote, "2.50");
+    assert.equal(quote.promotion, null);
+});
+
+test("promotion boundaries created via API are inclusive at exact start and end", async () => {
+    const admin = await registerUser("ADMIN");
+    const start = new Date("2026-12-10T12:00:00Z");
+    const end = new Date("2026-12-20T12:00:00Z");
+
+    const created = await request(app)
+        .post("/admin/promotions")
+        .set(authHeader(admin))
+        .send(validPromotion({ startDate: start.toISOString(), endDate: end.toISOString() }))
+        .expect(201);
+    createdPromotionIds.push(created.body.promotionId);
+
+    const atStart = await fees.getFeeQuote({
+        serviceId: SEED.electrocoServiceId,
+        billAmountEGP: "350.00",
+        at: start
+    });
+    assertFee(atStart, "0.00");
+    assert.equal(atStart.promotion.promotionId, created.body.promotionId);
+
+    const atEnd = await fees.getFeeQuote({
+        serviceId: SEED.electrocoServiceId,
+        billAmountEGP: "350.00",
+        at: end
+    });
+    assertFee(atEnd, "0.00");
+    assert.equal(atEnd.promotion.promotionId, created.body.promotionId);
+});
+
+test("promotion for another biller does not affect this biller's quote", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const created = await request(app)
+        .post("/admin/promotions")
+        .set(authHeader(admin))
+        .send(validPromotion({ billerId: SEED.aquacoBillerId }))
+        .expect(201);
+    createdPromotionIds.push(created.body.promotionId);
+
+    const quote = await fees.getFeeQuote({
+        serviceId: SEED.electrocoServiceId,
+        billAmountEGP: "350.00",
+        at: NOW
+    });
+    assertFee(quote, "2.50");
+    assert.equal(quote.promotion, null);
+});
+
+test("overlapping API-created promotions keep M2 selection: latest start_date wins", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const earlier = await request(app)
+        .post("/admin/promotions")
+        .set(authHeader(admin))
+        .send(validPromotion({ name: "Earlier start", startDate: "2026-12-01T00:00:00Z" }))
+        .expect(201);
+    createdPromotionIds.push(earlier.body.promotionId);
+
+    const later = await request(app)
+        .post("/admin/promotions")
+        .set(authHeader(admin))
+        .send(validPromotion({ name: "Later start", startDate: "2026-12-05T00:00:00Z" }))
+        .expect(201);
+    createdPromotionIds.push(later.body.promotionId);
+
+    const quote = await fees.getFeeQuote({
+        serviceId: SEED.electrocoServiceId,
+        billAmountEGP: "350.00",
+        at: NOW
+    });
+    assertFee(quote, "0.00");
+    assert.equal(quote.promotion.promotionId, later.body.promotionId);
+    assert.equal(quote.promotion.name, "Later start");
+});
+
+test("only ADMIN can create promotions: other roles 403, anonymous 401, nothing inserted", async () => {
+    for (const role of ["CUSTOMER", "AGENT", "SUPPORT_EMPLOYEE"]) {
+        const user = await registerUser(role);
+        const response = await request(app)
+            .post("/admin/promotions")
+            .set(authHeader(user))
+            .send(validPromotion({ name: `Forbidden ${role}` }))
+            .expect(403);
+        assert.equal(response.body.error.code, "FORBIDDEN");
+    }
+
+    await request(app).post("/admin/promotions").send(validPromotion()).expect(401);
+    await request(app)
+        .post("/admin/promotions")
+        .set("Authorization", "Bearer invalid")
+        .send(validPromotion())
+        .expect(401);
+
+    assert.equal(await countPromotions(), 1);
+});
+
+test("promotion validation: missing/malformed billerId is 400, nonexistent biller is 404, nothing inserted", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const missing = validPromotion();
+    delete missing.billerId;
+    for (const body of [missing, validPromotion({ billerId: "not-a-uuid" }), validPromotion({ billerId: 42 })]) {
+        const response = await request(app)
+            .post("/admin/promotions")
+            .set(authHeader(admin))
+            .send(body)
+            .expect(400);
+        assert.equal(response.body.error.code, "VALIDATION_ERROR");
+    }
+
+    const notFound = await request(app)
+        .post("/admin/promotions")
+        .set(authHeader(admin))
+        .send(validPromotion({ billerId: "99999999-9999-4999-8999-999999999999" }))
+        .expect(404);
+    assert.equal(notFound.body.error.code, "BILLER_NOT_FOUND");
+
+    assert.equal(await countPromotions(), 1);
+});
+
+test("promotion for an existing DISABLED biller is accepted (dormant until reactivated)", async () => {
+    const admin = await registerUser("ADMIN");
+    const { billerId } = await insertTestBiller("DISABLED");
+
+    const response = await request(app)
+        .post("/admin/promotions")
+        .set(authHeader(admin))
+        .send(validPromotion({ billerId }))
+        .expect(201);
+    createdPromotionIds.push(response.body.promotionId);
+    assert.equal(response.body.billerId, billerId);
+
+    const row = await getPromotionRow(response.body.promotionId);
+    assert.ok(row);
+    assert.equal(row.biller_id, billerId);
+});
+
+test("promotion validation: name, dates, window, isActive and unexpected fields are 400, nothing inserted", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const missingName = validPromotion();
+    delete missingName.name;
+
+    const badBodies = [
+        missingName,
+        validPromotion({ name: "" }),
+        validPromotion({ name: "   " }),
+        validPromotion({ name: 42 }),
+        validPromotion({ startDate: "not-a-date" }),
+        validPromotion({ startDate: "" }),
+        validPromotion({ endDate: "not-a-date" }),
+        validPromotion({ startDate: "2026-12-10T00:00:00Z", endDate: "2026-12-10T00:00:00Z" }),
+        validPromotion({ startDate: "2026-12-20T00:00:00Z", endDate: "2026-12-10T00:00:00Z" }),
+        validPromotion({ isActive: "true" }),
+        validPromotion({ isActive: 1 }),
+        validPromotion({ isActive: null }),
+        validPromotion({ unexpectedField: true }),
+        validPromotion({ promotionId: SEED_PROMOTION_ID }),
+        { name: "Only name" }
+    ];
+
+    for (const body of badBodies) {
+        const response = await request(app)
+            .post("/admin/promotions")
+            .set(authHeader(admin))
+            .send(body)
+            .expect(400);
+        assert.equal(response.body.error.code, "VALIDATION_ERROR", JSON.stringify(body));
+    }
+
+    assert.equal(await countPromotions(), 1);
+});
+
+test("successful creation writes a PROMOTION_CREATED audit record for the actor and new promotion", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const created = await request(app)
+        .post("/admin/promotions")
+        .set(authHeader(admin))
+        .send(validPromotion())
+        .expect(201);
+    createdPromotionIds.push(created.body.promotionId);
+
+    const audit = await testPool.query(
+        `SELECT actor_account_id, target_type, target_id, reason, details
+         FROM audit_log WHERE action = 'PROMOTION_CREATED'`
+    );
+    assert.equal(audit.rows.length, 1);
+    assert.equal(audit.rows[0].actor_account_id, admin.account.accountId);
+    assert.equal(audit.rows[0].target_type, "Promotion");
+    assert.equal(audit.rows[0].target_id, created.body.promotionId);
+    assert.match(audit.rows[0].reason, /December promo/);
+    assert.match(audit.rows[0].details, new RegExp(SEED.electrocoBillerId.replace(/-/g, "\\-")));
+});
+
+test("public createPromotion works directly and audit failure rolls back the insertion", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const created = await fees.createPromotion(admin.account.accountId, validPromotion({ name: "Direct promo" }));
+    createdPromotionIds.push(created.promotionId);
+    assert.equal(created.name, "Direct promo");
+    assert.equal(created.isActive, true);
+    assert.ok(await getPromotionRow(created.promotionId));
+
+    await assert.rejects(
+        fees.createPromotion(
+            "99999999-9999-4999-8999-999999999999",
+            validPromotion({ name: "Rollback promo" })
+        )
+    );
+
+    const rollbackRows = await testPool.query(
+        "SELECT COUNT(*)::int AS count FROM promotion WHERE name = 'Rollback promo'"
+    );
+    assert.equal(rollbackRows.rows[0].count, 0);
+
+    const audit = await testPool.query(
+        "SELECT COUNT(*)::int AS count FROM audit_log WHERE action = 'PROMOTION_CREATED'"
+    );
+    assert.equal(audit.rows[0].count, 1);
+});
+
+test("seed promotion remains untouched after promotion administration tests", async () => {
+    const row = await getPromotionRow(SEED_PROMOTION_ID);
+    assert.ok(row);
+    assert.equal(row.biller_id, SEED.electrocoBillerId);
+    assert.equal(row.name, "Seed promotion (inactive)");
+    assert.equal(row.is_active, false);
+    assert.equal(new Date(row.start_date).toISOString(), "2026-01-01T00:00:00.000Z");
+    assert.equal(new Date(row.end_date).toISOString(), "2026-12-31T00:00:00.000Z");
+});

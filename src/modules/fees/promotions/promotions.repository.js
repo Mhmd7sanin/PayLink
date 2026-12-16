@@ -27,4 +27,22 @@ async function findActivePromotionByBillerId(billerId, at, client) {
     return result.rows[0] || null;
 }
 
-module.exports = { findActivePromotionByBillerId };
+// Inserts a new promotion row and returns it. Callers run this inside their
+// transaction so the audit record commits or rolls back with the insert.
+async function insertPromotion(client, promotion) {
+    const result = await db(client).query(
+        `INSERT INTO promotion (biller_id, name, start_date, end_date, is_active)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING ${PROMOTION_COLUMNS}`,
+        [
+            promotion.billerId,
+            promotion.name,
+            promotion.startDate,
+            promotion.endDate,
+            promotion.isActive
+        ]
+    );
+    return result.rows[0];
+}
+
+module.exports = { findActivePromotionByBillerId, insertPromotion };

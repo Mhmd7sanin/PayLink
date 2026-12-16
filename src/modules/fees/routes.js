@@ -1,6 +1,7 @@
 const express = require("express");
 const feeRulesService = require("./fee-rules/fee-rules.service");
 const paymentLimitsService = require("./payment-limits/payment-limits.service");
+const promotionsService = require("./promotions/promotions.service");
 const { requireAuth } = require("../accounts");
 
 // Wraps an async handler so rejected promises reach the error middleware.
@@ -14,9 +15,9 @@ function route(handler) {
     };
 }
 
-// Builds the fees router (fee-rule and payment-limit administration
-// endpoints). All routes are ADMIN-only; anonymous requests get 401,
-// other roles get 403.
+// Builds the fees router (fee-rule, payment-limit and promotion
+// administration endpoints). All routes are ADMIN-only; anonymous requests
+// get 401, other roles get 403.
 function createFeesRouter() {
     const router = express.Router();
 
@@ -63,6 +64,19 @@ function createFeesRouter() {
                 req.body || {}
             );
             res.json(updated);
+        })
+    );
+
+    // POST /admin/promotions — ADMIN only: creates a promotion (audited).
+    router.post(
+        "/admin/promotions",
+        requireAuth("ADMIN"),
+        route(async (req, res) => {
+            const created = await promotionsService.createPromotion(
+                req.auth.accountId,
+                req.body || {}
+            );
+            res.status(201).json(created);
         })
     );
 
