@@ -1,11 +1,19 @@
 # Fraud Checks module
 
-**Responsibility:** builds the fraud context from the database (account status/blocked-until, verification level, today’s paid bill-amount total, payments in the velocity window, active limit policy) and delegates the decision to the pure `src/domain/fraud.js` **Chain of Responsibility**.
+**Responsibility:** maps caller-supplied inputs into the pure domain context and delegates the decision to the `src/domain/fraud.js` **Chain of Responsibility**. Synchronous, **no database access** — Payments (the `payment`-table owner and transaction coordinator) loads the metrics and passes them in; Fraud never queries accounts/payments/policy tables itself.
 
-**Owns tables:** none — read-only over accounts/payments/policy data. Persisting a velocity block (`blocked_until` + audit) is done by the payments transaction when the domain result says `VELOCITY_LIMIT_EXCEEDED`.
+**Owns tables:** none. Persisting a velocity block is a future Payments-transaction step (via a future Accounts-owned, transaction-aware operation that keeps `account_status = 'ACTIVE'` and updates `blocked_until` only — never the administrative `blockAccount`). Milestone 1 only returns `blockedUntil` in the result; nothing is persisted here.
 
-**Public interface:** `evaluateFraud({ account, billAmountEGP, limitPolicy, now })` (contracts §2).
+**Public interface:** `evaluateFraud({ account, billAmountEGP, limitPolicy, dailyPaidAmountEGP, paymentsLastMinute, now })` -> `{ allowed, code, reason, blockedUntil }` (contracts §2). This is the **only** export from `index.js`; `FRAUD_CODES` stays in the domain.
 
-**Key rules:** order is blocked → min/max single payment → daily limit (bill amount only, fee excluded) → velocity (>5 in 60s → 10-min block); first failure wins with a clear customer-facing reason; all thresholds come from the active `payment_limit_policy` row.
+**Caller obligations (Payments, future milestone):**
+- `account`: Accounts DTO from `getAccountById` — `blockedUntil` key always present (`null` or ISO string), `verificationLevel` `BASIC`/`VERIFIED` for customers (`null` for non-customers, which the domain rejects: pass the customer's account, including for agent-on-behalf).
+- `limitPolicy`: camelCase DTO `{ minSinglePayment, maxSinglePayment, basicDailyLimit, verifiedDailyLimit, maxPaymentsInWindow, velocityWindowSeconds, blockDurationMinutes }` — proposed `getActivePaymentLimitPolicy()` (fees; snake_case DB rows are not accepted).
+- `dailyPaidAmountEGP`: eligible previous bill amounts today, **excluding** the current INITIATED payment (the domain adds `billAmountEGP`).
+- `paymentsLastMinute`: attempts within `limitPolicy.velocityWindowSeconds`, **including** the current INITIATED attempt (sixth attempt rejected at max 5).
 
-**Tests:** domain chain already unit-tested (`tests/unit/fraud.test.js`); integration tests for context loading (daily totals, velocity counting).
+**Service boundary validation (strict, before the domain):** input and `account` must be objects; `accountStatus` explicitly `ACTIVE`/`BLOCKED`; `account.blockedUntil` property explicitly present (`null` or valid ISO string); both metrics explicitly provided (zero valid) with `dailyPaidAmountEGP` a non-negative EGP amount and `paymentsLastMinute` a non-negative safe integer. Missing/wrong values throw `TypeError`/`RangeError` — never a silent zero/ACTIVE default. All other value validation is delegated unchanged to the domain.
+
+**Key rules:** order is blocked → min/max single payment → daily limit (bill amount only, fee excluded) → velocity (> max in window → block for `blockDurationMinutes`); first failure wins with a clear customer-facing reason; all thresholds come from the injected active limit policy, never hardcoded.
+
+**Tests:** domain chain (`tests/unit/fraud.test.js`, unchanged) + service boundary/mapping (`tests/unit/fraud-service.test.js`). Payment-metric SQL, eligible statuses, and block persistence land with the Payments integration milestone.
