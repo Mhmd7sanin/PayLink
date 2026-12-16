@@ -323,8 +323,13 @@ components:
         isActive: { type: boolean }
     PaymentLimitPolicy:
       type: object
+      description: >
+        The single active payment limit policy. Responses always include
+        limitPolicyId (payments store the applied policy id); it is
+        server-assigned and must not be sent in PUT requests.
       required: [minSinglePaymentEGP, maxSinglePaymentEGP, basicDailyLimitEGP, verifiedDailyLimitEGP, maxPaymentsInWindow, velocityWindowSeconds, blockDurationMinutes, isActive]
       properties:
+        limitPolicyId: { $ref: '#/components/schemas/Uuid', readOnly: true }
         minSinglePaymentEGP: { $ref: '#/components/schemas/Money' }
         maxSinglePaymentEGP: { $ref: '#/components/schemas/Money' }
         basicDailyLimitEGP: { $ref: '#/components/schemas/Money' }
@@ -335,13 +340,28 @@ components:
         isActive: { type: boolean }
     PromotionCreateRequest:
       type: object
+      description: >
+        Create a fee promotion for one biller. The biller must exist
+        (a DISABLED biller is accepted; its promotion stays dormant until
+        the biller is active). endDate must be after startDate; quote-time
+        boundaries are inclusive. Unexpected fields are rejected.
       required: [billerId, name, startDate, endDate]
       properties:
         billerId: { $ref: '#/components/schemas/Uuid' }
-        name: { type: string, example: Eid promotion }
+        name: { type: string, minLength: 1, description: Non-empty after trimming., example: Eid promotion }
         startDate: { type: string, format: date-time }
         endDate: { type: string, format: date-time }
-        isActive: { type: boolean, default: true }
+        isActive: { type: boolean, default: true, description: Defaults to true only when omitted; explicit null is invalid. }
+    Promotion:
+      type: object
+      required: [promotionId, billerId, name, startDate, endDate, isActive]
+      properties:
+        promotionId: { $ref: '#/components/schemas/Uuid' }
+        billerId: { $ref: '#/components/schemas/Uuid' }
+        name: { type: string }
+        startDate: { type: string, format: date-time }
+        endDate: { type: string, format: date-time }
+        isActive: { type: boolean }
     SettlementEntryInput:
       type: object
       required: [billerReference, amountEGP]
@@ -950,6 +970,9 @@ paths:
       tags: [Administration]
       operationId: listFeeRules
       summary: Admin — list fee rules
+      description: >
+        Lists every fee rule including inactive ones, ordered by service_id,
+        then effective_from descending (nulls last), then rule_id.
       responses:
         '200':
           description: Fee rules
@@ -958,12 +981,24 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/FeeRule' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
   /admin/fee-rules/{ruleId}:
     patch:
       tags: [Administration]
       operationId: updateFeeRule
       summary: Admin — update a fee rule without redeploying
+      description: >
+        Updates a fee rule in place and writes an audit record in the same
+        transaction. Only fixedAmountEGP, percentage, minimumFeeEGP and
+        isActive may be patched (calculationType, serviceId and the
+        effective window are immutable here; unknown fields and empty
+        patches are rejected). Type-specific rules apply: a FIXED rule
+        accepts only fixedAmountEGP/isActive, a PERCENTAGE rule only
+        percentage/minimumFeeEGP/isActive, and the resulting configuration
+        must remain valid (the type's required amount cannot be cleared;
+        minimumFeeEGP may be cleared with null). Takes effect on the very
+        next fee quote, without redeploying.
       parameters:
         - name: ruleId
           in: path
@@ -978,9 +1013,14 @@ paths:
               properties:
                 fixedAmountEGP:
                   anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
-                percentage: { type: string, nullable: true }
+                  description: FIXED rules only; non-negative, at most 2 decimal places.
+                percentage:
+                  type: string
+                  nullable: true
+                  description: PERCENTAGE rules only; non-negative decimal string with at most 4 decimal places (NUMERIC(9,4)).
                 minimumFeeEGP:
                   anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+                  description: PERCENTAGE rules only; non-negative, at most 2 decimal places. Explicit null clears the minimum.
                 isActive: { type: boolean }
       responses:
         '200':
@@ -988,8 +1028,14 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FeeRule' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
+        '404':
+          description: Unknown rule id (FEE_RULE_NOT_FOUND)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /admin/payment-limits:
     get:
       tags: [Administration]
@@ -997,15 +1043,32 @@ paths:
       summary: Admin — active payment limit policy
       responses:
         '200':
-          description: Active policy
+          description: Active policy (includes limitPolicyId)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PaymentLimitPolicy' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500':
+          description: No active policy is configured (PAYMENT_LIMIT_POLICY_NOT_FOUND)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
     put:
       tags: [Administration]
       operationId: updatePaymentLimits
-      summary: Admin — replace limit values without redeploying
+      summary: Admin — replace the active limit policy without redeploying
+      description: >
+        Policies are versioned: the previous active policy is deactivated
+        (never deleted, since payments may reference its id) and a new
+        active version is inserted, with an audit record, in one
+        transaction serialized by an advisory lock. A successful PUT
+        always leaves exactly one active policy — including recovery when
+        none was active — so isActive must be true; false is rejected with
+        400. All fields are required and no unexpected fields (including
+        limitPolicyId) may be sent. Daily limits must be positive,
+        minSinglePaymentEGP must not exceed maxSinglePaymentEGP, and
+        verifiedDailyLimitEGP must not be lower than basicDailyLimitEGP.
       requestBody:
         required: true
         content:
@@ -1013,16 +1076,24 @@ paths:
             schema: { $ref: '#/components/schemas/PaymentLimitPolicy' }
       responses:
         '200':
-          description: Updated policy
+          description: New active policy version (includes its limitPolicyId)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PaymentLimitPolicy' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
   /admin/promotions:
     post:
       tags: [Administration]
       operationId: createPromotion
       summary: Admin — create a fee promotion window for one biller
+      description: >
+        Creates a promotion (creation only; there is no update/delete/list
+        endpoint) and writes an audit record in the same transaction. An
+        active promotion makes the service fee zero for that biller during
+        its inclusive start/end window. A DISABLED but existing biller is
+        accepted; a nonexistent biller returns 404 BILLER_NOT_FOUND.
       requestBody:
         required: true
         content:
@@ -1033,17 +1104,15 @@ paths:
           description: Created
           content:
             application/json:
-              schema:
-                type: object
-                required: [promotionId, billerId, name, startDate, endDate, isActive]
-                properties:
-                  promotionId: { $ref: '#/components/schemas/Uuid' }
-                  billerId: { $ref: '#/components/schemas/Uuid' }
-                  name: { type: string }
-                  startDate: { type: string, format: date-time }
-                  endDate: { type: string, format: date-time }
-                  isActive: { type: boolean }
+              schema: { $ref: '#/components/schemas/Promotion' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Nonexistent biller (BILLER_NOT_FOUND)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /reconciliation/settlements:
     post:
       tags: [Reconciliation]
