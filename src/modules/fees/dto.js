@@ -32,4 +32,20 @@ function toPromotionDto(row) {
     };
 }
 
-module.exports = { toFeeRuleDto, toPromotionDto };
+// Maps a payment_limit_policy DB row to its API object. limitPolicyId is
+// included because payments store the applied policy id on the payment row.
+function toPaymentLimitPolicyDto(row) {
+    return {
+        limitPolicyId: row.limit_policy_id,
+        minSinglePaymentEGP: formatEGP(row.min_single_payment),
+        maxSinglePaymentEGP: formatEGP(row.max_single_payment),
+        basicDailyLimitEGP: formatEGP(row.basic_daily_limit),
+        verifiedDailyLimitEGP: formatEGP(row.verified_daily_limit),
+        maxPaymentsInWindow: row.max_payments_in_window,
+        velocityWindowSeconds: row.velocity_window_seconds,
+        blockDurationMinutes: row.block_duration_minutes,
+        isActive: row.is_active
+    };
+}
+
+module.exports = { toFeeRuleDto, toPromotionDto, toPaymentLimitPolicyDto };

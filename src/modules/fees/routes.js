@@ -1,5 +1,6 @@
 const express = require("express");
 const feeRulesService = require("./fee-rules/fee-rules.service");
+const paymentLimitsService = require("./payment-limits/payment-limits.service");
 const { requireAuth } = require("../accounts");
 
 // Wraps an async handler so rejected promises reach the error middleware.
@@ -13,8 +14,9 @@ function route(handler) {
     };
 }
 
-// Builds the fees router (fee-rule administration endpoints). All routes
-// are ADMIN-only; anonymous requests get 401, other roles get 403.
+// Builds the fees router (fee-rule and payment-limit administration
+// endpoints). All routes are ADMIN-only; anonymous requests get 401,
+// other roles get 403.
 function createFeesRouter() {
     const router = express.Router();
 
@@ -35,6 +37,29 @@ function createFeesRouter() {
             const updated = await feeRulesService.updateFeeRule(
                 req.auth.accountId,
                 req.params.ruleId,
+                req.body || {}
+            );
+            res.json(updated);
+        })
+    );
+
+    // GET /admin/payment-limits — ADMIN only: the single active policy.
+    router.get(
+        "/admin/payment-limits",
+        requireAuth("ADMIN"),
+        route(async (req, res) => {
+            res.json(await paymentLimitsService.getActivePaymentLimitPolicy());
+        })
+    );
+
+    // PUT /admin/payment-limits — ADMIN only: creates a new active policy
+    // version (audited); never deactivates without a replacement.
+    router.put(
+        "/admin/payment-limits",
+        requireAuth("ADMIN"),
+        route(async (req, res) => {
+            const updated = await paymentLimitsService.updatePaymentLimitPolicy(
+                req.auth.accountId,
                 req.body || {}
             );
             res.json(updated);

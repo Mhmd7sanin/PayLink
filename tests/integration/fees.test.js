@@ -31,7 +31,8 @@ const SEED = {
     topupnetServiceId: "20000000-0000-4000-8000-000000000003",
     electrocoRuleId: "40000000-0000-4000-8000-000000000001",
     aquacoRuleId: "40000000-0000-4000-8000-000000000002",
-    topupnetRuleId: "40000000-0000-4000-8000-000000000003"
+    topupnetRuleId: "40000000-0000-4000-8000-000000000003",
+    seedLimitPolicyId: "90000000-0000-4000-8000-000000000001"
 };
 
 const NOW = new Date("2026-12-10T12:00:00Z");
@@ -42,6 +43,7 @@ let sequence = 0;
 let userSequence = 0;
 let createdFeeRuleIds = [];
 let createdPromotionIds = [];
+let createdPolicyIds = [];
 
 before(async () => {
     testPool = await createTestPool();
@@ -55,6 +57,10 @@ after(async () => {
 
 beforeEach(async () => {
     await resetTestDb(testPool);
+    // resetTestDb's TRUNCATE ... CASCADE also wipes payment_limit_policy
+    // (updated_by_account_id references the truncated account table), so
+    // re-upsert the exact seed policy before every test.
+    await cleanupPaymentLimitPolicies();
 });
 
 afterEach(async () => {
@@ -72,7 +78,93 @@ afterEach(async () => {
     await testPool.query("DELETE FROM biller WHERE biller_code LIKE 'TESTCO_%'");
     // M3 admin tests may update seeded rules; always restore seed values.
     await restoreSeedFeeRules();
+    // M4 tests create new policy versions; delete only test-created rows and
+    // restore the seeded policy, leaving exactly one active seed policy.
+    await cleanupPaymentLimitPolicies();
 });
+
+// Deletes test-created payment-limit versions and restores the seeded policy
+// row to its exact 002_seed.sql values with is_active = TRUE.
+async function cleanupPaymentLimitPolicies() {
+    if (createdPolicyIds.length > 0) {
+        await testPool.query("DELETE FROM payment_limit_policy WHERE limit_policy_id = ANY($1)", [
+            createdPolicyIds
+        ]);
+        createdPolicyIds = [];
+    }
+    // resetTestDb truncates `account ... CASCADE`, which also wipes
+    // payment_limit_policy (its updated_by_account_id FK references account).
+    // Upsert re-creates the exact seed row when the truncation removed it.
+    await testPool.query(
+        `INSERT INTO payment_limit_policy
+            (limit_policy_id, min_single_payment, max_single_payment, basic_daily_limit,
+             verified_daily_limit, max_payments_in_window, velocity_window_seconds,
+             block_duration_minutes, is_active, updated_by_account_id)
+         VALUES ($1, 5.00, 10000.00, 5000.00, 30000.00, 5, 60, 10, TRUE, NULL)
+         ON CONFLICT (limit_policy_id) DO UPDATE
+         SET min_single_payment = EXCLUDED.min_single_payment,
+             max_single_payment = EXCLUDED.max_single_payment,
+             basic_daily_limit = EXCLUDED.basic_daily_limit,
+             verified_daily_limit = EXCLUDED.verified_daily_limit,
+             max_payments_in_window = EXCLUDED.max_payments_in_window,
+             velocity_window_seconds = EXCLUDED.velocity_window_seconds,
+             block_duration_minutes = EXCLUDED.block_duration_minutes,
+             is_active = TRUE,
+             updated_by_account_id = NULL,
+             updated_at = now()`,
+        [SEED.seedLimitPolicyId]
+    );
+}
+
+// A complete, valid PUT body matching the seeded values (overridable).
+function validPolicy(overrides = {}) {
+    return {
+        minSinglePaymentEGP: "5.00",
+        maxSinglePaymentEGP: "10000.00",
+        basicDailyLimitEGP: "5000.00",
+        verifiedDailyLimitEGP: "30000.00",
+        maxPaymentsInWindow: 5,
+        velocityWindowSeconds: 60,
+        blockDurationMinutes: 10,
+        isActive: true,
+        ...overrides
+    };
+}
+
+async function getPolicyRow(policyId) {
+    const result = await testPool.query(
+        `SELECT limit_policy_id, min_single_payment, max_single_payment, basic_daily_limit,
+                verified_daily_limit, max_payments_in_window, velocity_window_seconds,
+                block_duration_minutes, is_active, updated_by_account_id
+         FROM payment_limit_policy WHERE limit_policy_id = $1`,
+        [policyId]
+    );
+    return result.rows[0] || null;
+}
+
+async function countPolicies() {
+    const total = await testPool.query("SELECT COUNT(*)::int AS count FROM payment_limit_policy");
+    const active = await testPool.query(
+        "SELECT COUNT(*)::int AS count FROM payment_limit_policy WHERE is_active = TRUE"
+    );
+    return { total: total.rows[0].count, active: active.rows[0].count };
+}
+
+async function assertPolicyDbUnchanged() {
+    const counts = await countPolicies();
+    assert.equal(counts.total, 1);
+    assert.equal(counts.active, 1);
+    const seedRow = await getPolicyRow(SEED.seedLimitPolicyId);
+    assert.ok(seedRow);
+    assert.equal(seedRow.is_active, true);
+    assert.equal(seedRow.min_single_payment, "5.00");
+    assert.equal(seedRow.max_single_payment, "10000.00");
+    assert.equal(seedRow.basic_daily_limit, "5000.00");
+    assert.equal(seedRow.verified_daily_limit, "30000.00");
+    assert.equal(seedRow.max_payments_in_window, 5);
+    assert.equal(seedRow.velocity_window_seconds, 60);
+    assert.equal(seedRow.block_duration_minutes, 10);
+}
 
 // Restores the three seeded fee rules to their 002_seed.sql values.
 async function restoreSeedFeeRules() {
@@ -1078,4 +1170,365 @@ test("fee-rule update rolls back completely when the audit write fails", async (
         "SELECT COUNT(*)::int AS count FROM audit_log WHERE action = 'FEE_RULE_UPDATED'"
     );
     assert.equal(audit.rows[0].count, 0);
+});
+
+// --- Milestone 4: payment limits administration --------------------------------
+
+test("ADMIN can GET the seeded active payment limit policy including limitPolicyId", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const response = await request(app)
+        .get("/admin/payment-limits")
+        .set(authHeader(admin))
+        .expect(200);
+
+    assert.equal(response.body.limitPolicyId, SEED.seedLimitPolicyId);
+    assert.equal(response.body.minSinglePaymentEGP, "5.00");
+    assert.equal(response.body.maxSinglePaymentEGP, "10000.00");
+    assert.equal(response.body.basicDailyLimitEGP, "5000.00");
+    assert.equal(response.body.verifiedDailyLimitEGP, "30000.00");
+    assert.equal(response.body.maxPaymentsInWindow, 5);
+    assert.equal(response.body.velocityWindowSeconds, 60);
+    assert.equal(response.body.blockDurationMinutes, 10);
+    assert.equal(response.body.isActive, true);
+});
+
+test("CUSTOMER, AGENT and SUPPORT receive 403 on payment limits; anonymous receives 401", async () => {
+    for (const role of ["CUSTOMER", "AGENT", "SUPPORT_EMPLOYEE"]) {
+        const user = await registerUser(role);
+
+        await request(app)
+            .get("/admin/payment-limits")
+            .set(authHeader(user))
+            .expect(403);
+
+        await request(app)
+            .put("/admin/payment-limits")
+            .set(authHeader(user))
+            .send(validPolicy({ minSinglePaymentEGP: "6.00" }))
+            .expect(403);
+    }
+
+    await request(app).get("/admin/payment-limits").expect(401);
+    await request(app).put("/admin/payment-limits").send(validPolicy()).expect(401);
+    await request(app)
+        .get("/admin/payment-limits")
+        .set("Authorization", "Bearer invalid")
+        .expect(401);
+
+    await assertPolicyDbUnchanged();
+});
+
+test("ADMIN PUT creates a new versioned policy: old row inactive, new row sole active, GET and service reflect it", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const response = await request(app)
+        .put("/admin/payment-limits")
+        .set(authHeader(admin))
+        .send(validPolicy({
+            minSinglePaymentEGP: "10.00",
+            maxSinglePaymentEGP: "20000.00",
+            basicDailyLimitEGP: "8000.00",
+            verifiedDailyLimitEGP: "40000.00",
+            maxPaymentsInWindow: 7,
+            velocityWindowSeconds: 90,
+            blockDurationMinutes: 15
+        }))
+        .expect(200);
+
+    const newPolicyId = response.body.limitPolicyId;
+    createdPolicyIds.push(newPolicyId);
+    assert.ok(newPolicyId);
+    assert.notEqual(newPolicyId, SEED.seedLimitPolicyId);
+    assert.equal(response.body.isActive, true);
+    assert.equal(response.body.minSinglePaymentEGP, "10.00");
+    assert.equal(response.body.maxSinglePaymentEGP, "20000.00");
+    assert.equal(response.body.basicDailyLimitEGP, "8000.00");
+    assert.equal(response.body.verifiedDailyLimitEGP, "40000.00");
+    assert.equal(response.body.maxPaymentsInWindow, 7);
+    assert.equal(response.body.velocityWindowSeconds, 90);
+    assert.equal(response.body.blockDurationMinutes, 15);
+
+    // Historical row preserved but inactive.
+    const oldRow = await getPolicyRow(SEED.seedLimitPolicyId);
+    assert.ok(oldRow);
+    assert.equal(oldRow.is_active, false);
+
+    const newRow = await getPolicyRow(newPolicyId);
+    assert.ok(newRow);
+    assert.equal(newRow.is_active, true);
+    assert.equal(newRow.min_single_payment, "10.00");
+    assert.equal(newRow.max_single_payment, "20000.00");
+    assert.equal(newRow.updated_by_account_id, admin.account.accountId);
+
+    const counts = await countPolicies();
+    assert.equal(counts.total, 2);
+    assert.equal(counts.active, 1);
+
+    const getResponse = await request(app)
+        .get("/admin/payment-limits")
+        .set(authHeader(admin))
+        .expect(200);
+    assert.equal(getResponse.body.limitPolicyId, newPolicyId);
+    assert.equal(getResponse.body.minSinglePaymentEGP, "10.00");
+
+    const active = await fees.getActivePaymentLimitPolicy();
+    assert.equal(active.limitPolicyId, newPolicyId);
+    assert.deepEqual(active, getResponse.body);
+});
+
+test("PUT with isActive:false returns 400 and leaves the DB unchanged", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const response = await request(app)
+        .put("/admin/payment-limits")
+        .set(authHeader(admin))
+        .send(validPolicy({ isActive: false }))
+        .expect(400);
+    assert.equal(response.body.error.code, "VALIDATION_ERROR");
+
+    await assertPolicyDbUnchanged();
+});
+
+test("PUT with missing or unexpected fields returns 400 and leaves the DB unchanged", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const requiredFields = [
+        "minSinglePaymentEGP",
+        "maxSinglePaymentEGP",
+        "basicDailyLimitEGP",
+        "verifiedDailyLimitEGP",
+        "maxPaymentsInWindow",
+        "velocityWindowSeconds",
+        "blockDurationMinutes",
+        "isActive"
+    ];
+    for (const field of requiredFields) {
+        const body = validPolicy();
+        delete body[field];
+        const response = await request(app)
+            .put("/admin/payment-limits")
+            .set(authHeader(admin))
+            .send(body)
+            .expect(400);
+        assert.equal(response.body.error.code, "VALIDATION_ERROR", `missing ${field}`);
+    }
+
+    for (const body of [
+        validPolicy({ unexpectedField: 1 }),
+        validPolicy({ limitPolicyId: SEED.seedLimitPolicyId }),
+        validPolicy({ minSinglePaymentEGP: null }),
+        validPolicy({ maxPaymentsInWindow: null }),
+        null,
+        [1, 2, 3],
+        "not-an-object"
+    ]) {
+        const response = await request(app)
+            .put("/admin/payment-limits")
+            .set(authHeader(admin))
+            .send(body)
+            .expect(400);
+        assert.equal(response.body.error.code, "VALIDATION_ERROR");
+    }
+
+    await assertPolicyDbUnchanged();
+});
+
+test("negative or >2dp money values return 400 and leave the DB unchanged", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const moneyFields = [
+        "minSinglePaymentEGP",
+        "maxSinglePaymentEGP",
+        "basicDailyLimitEGP",
+        "verifiedDailyLimitEGP"
+    ];
+    for (const field of moneyFields) {
+        for (const value of ["-1.00", "1.234", "not-money", 5]) {
+            const response = await request(app)
+                .put("/admin/payment-limits")
+                .set(authHeader(admin))
+                .send(validPolicy({ [field]: value }))
+                .expect(400);
+            assert.equal(response.body.error.code, "VALIDATION_ERROR", `${field}=${String(value)}`);
+        }
+    }
+
+    await assertPolicyDbUnchanged();
+});
+
+test("cross-field rules are enforced: min<=max, daily limits positive, verified>=basic", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const badBodies = [
+        validPolicy({ minSinglePaymentEGP: "10000.01" }),
+        validPolicy({ basicDailyLimitEGP: "0.00" }),
+        validPolicy({ verifiedDailyLimitEGP: "0.00" }),
+        validPolicy({ basicDailyLimitEGP: "5000.00", verifiedDailyLimitEGP: "4999.99" })
+    ];
+    for (const body of badBodies) {
+        const response = await request(app)
+            .put("/admin/payment-limits")
+            .set(authHeader(admin))
+            .send(body)
+            .expect(400);
+        assert.equal(response.body.error.code, "VALIDATION_ERROR");
+    }
+
+    await assertPolicyDbUnchanged();
+});
+
+test("invalid integer fields return 400 and leave the DB unchanged", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const integerFields = ["maxPaymentsInWindow", "velocityWindowSeconds", "blockDurationMinutes"];
+    for (const field of integerFields) {
+        for (const value of [0, -1, 1.5, "5", true]) {
+            const response = await request(app)
+                .put("/admin/payment-limits")
+                .set(authHeader(admin))
+                .send(validPolicy({ [field]: value }))
+                .expect(400);
+            assert.equal(response.body.error.code, "VALIDATION_ERROR", `${field}=${String(value)}`);
+        }
+    }
+
+    await assertPolicyDbUnchanged();
+});
+
+test("successful PUT creates a PAYMENT_LIMIT_POLICY_UPDATED audit record with previous policy reference", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const response = await request(app)
+        .put("/admin/payment-limits")
+        .set(authHeader(admin))
+        .send(validPolicy({ minSinglePaymentEGP: "6.00" }))
+        .expect(200);
+    createdPolicyIds.push(response.body.limitPolicyId);
+
+    const audit = await testPool.query(
+        `SELECT actor_account_id, target_type, target_id, reason, details
+         FROM audit_log WHERE action = 'PAYMENT_LIMIT_POLICY_UPDATED'`
+    );
+    assert.equal(audit.rows.length, 1);
+    assert.equal(audit.rows[0].actor_account_id, admin.account.accountId);
+    assert.equal(audit.rows[0].target_type, "PaymentLimitPolicy");
+    assert.equal(audit.rows[0].target_id, response.body.limitPolicyId);
+    assert.match(audit.rows[0].reason, new RegExp(SEED.seedLimitPolicyId.replace(/-/g, "\\-")));
+    assert.match(audit.rows[0].details, /previousPolicyId/);
+    assert.match(audit.rows[0].details, new RegExp(SEED.seedLimitPolicyId.replace(/-/g, "\\-")));
+    assert.match(audit.rows[0].details, /"minSinglePaymentEGP":"6\.00"/);
+});
+
+test("audit failure rolls back both deactivation and insertion", async () => {
+    // Nonexistent actor -> audit/update FK failure inside the transaction:
+    // the seeded policy must remain the sole active row, with no new version.
+    await assert.rejects(
+        fees.updatePaymentLimitPolicy(
+            "99999999-9999-4999-8999-999999999999",
+            validPolicy({ minSinglePaymentEGP: "9.00" })
+        )
+    );
+
+    await assertPolicyDbUnchanged();
+
+    const audit = await testPool.query(
+        "SELECT COUNT(*)::int AS count FROM audit_log WHERE action = 'PAYMENT_LIMIT_POLICY_UPDATED'"
+    );
+    assert.equal(audit.rows[0].count, 0);
+});
+
+test("GET with no active policy returns 500 PAYMENT_LIMIT_POLICY_NOT_FOUND", async () => {
+    const admin = await registerUser("ADMIN");
+    await testPool.query(
+        "UPDATE payment_limit_policy SET is_active = FALSE WHERE limit_policy_id = $1",
+        [SEED.seedLimitPolicyId]
+    );
+
+    const response = await request(app)
+        .get("/admin/payment-limits")
+        .set(authHeader(admin))
+        .expect(500);
+    assert.equal(response.body.error.code, "PAYMENT_LIMIT_POLICY_NOT_FOUND");
+
+    await assert.rejects(
+        fees.getActivePaymentLimitPolicy(),
+        (error) => error.statusCode === 500 && error.code === "PAYMENT_LIMIT_POLICY_NOT_FOUND"
+    );
+});
+
+test("PUT restores an active policy when none exists", async () => {
+    const admin = await registerUser("ADMIN");
+    await testPool.query(
+        "UPDATE payment_limit_policy SET is_active = FALSE WHERE limit_policy_id = $1",
+        [SEED.seedLimitPolicyId]
+    );
+
+    const response = await request(app)
+        .put("/admin/payment-limits")
+        .set(authHeader(admin))
+        .send(validPolicy({ minSinglePaymentEGP: "7.50" }))
+        .expect(200);
+    createdPolicyIds.push(response.body.limitPolicyId);
+    assert.equal(response.body.isActive, true);
+    assert.equal(response.body.minSinglePaymentEGP, "7.50");
+
+    const counts = await countPolicies();
+    assert.equal(counts.active, 1);
+
+    const getResponse = await request(app)
+        .get("/admin/payment-limits")
+        .set(authHeader(admin))
+        .expect(200);
+    assert.equal(getResponse.body.limitPolicyId, response.body.limitPolicyId);
+    assert.equal(getResponse.body.minSinglePaymentEGP, "7.50");
+});
+
+test("concurrent PUT operations leave exactly one active policy", async () => {
+    const admin = await registerUser("ADMIN");
+    const firstBody = validPolicy({ minSinglePaymentEGP: "11.00" });
+    const secondBody = validPolicy({ minSinglePaymentEGP: "12.00" });
+
+    const [first, second] = await Promise.all([
+        request(app).put("/admin/payment-limits").set(authHeader(admin)).send(firstBody),
+        request(app).put("/admin/payment-limits").set(authHeader(admin)).send(secondBody)
+    ]);
+
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 200);
+    createdPolicyIds.push(first.body.limitPolicyId, second.body.limitPolicyId);
+
+    const counts = await countPolicies();
+    assert.equal(counts.active, 1);
+
+    const active = await fees.getActivePaymentLimitPolicy();
+    assert.ok([first.body.limitPolicyId, second.body.limitPolicyId].includes(active.limitPolicyId));
+
+    const loserId = active.limitPolicyId === first.body.limitPolicyId
+        ? second.body.limitPolicyId
+        : first.body.limitPolicyId;
+    const loserRow = await getPolicyRow(loserId);
+    assert.ok(loserRow);
+    assert.equal(loserRow.is_active, false);
+});
+
+test("public updatePaymentLimitPolicy validates and maps errors directly", async () => {
+    const admin = await registerUser("ADMIN");
+
+    await assert.rejects(
+        fees.updatePaymentLimitPolicy(admin.account.accountId, validPolicy({ isActive: false })),
+        (error) => error.statusCode === 400 && error.code === "VALIDATION_ERROR"
+    );
+    await assert.rejects(
+        fees.updatePaymentLimitPolicy(admin.account.accountId, { minSinglePaymentEGP: "5.00" }),
+        (error) => error.statusCode === 400 && error.code === "VALIDATION_ERROR"
+    );
+
+    const updated = await fees.updatePaymentLimitPolicy(
+        admin.account.accountId,
+        validPolicy({ blockDurationMinutes: 20 })
+    );
+    createdPolicyIds.push(updated.limitPolicyId);
+    assert.equal(updated.blockDurationMinutes, 20);
+    assert.equal(updated.isActive, true);
 });
