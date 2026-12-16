@@ -1,13 +1,34 @@
 # Payment Processing module
 
-**Responsibility:** the payment lifecycle (§2.2 steps 1–9): inquiry → idempotency → fraud → hold → biller call → capture/release → commission → events; Unknown-state retries (1/5/15 min); TopUpNet callbacks; support lookup/history.
+**Responsibility:** the payment lifecycle (§2.2): inquiry → idempotency →
+fraud → hold → biller call → capture/release → commission → events;
+Unknown retries (1/5/15 min); TopUpNet callbacks; support lookup/history.
 
-**Owns tables:** `payment`, `payment_event`, `bill_inquiry`, `bill_inquiry_input` (and creates `commission` rows, credited via accounts).
+**Owns tables:** `payment`, `payment_event`, `bill_inquiry(+input)`, creates `commission` rows (credited via Accounts `creditCommission`).
 
-**Public interface:** `createInquiry`, `payBill`, `handleBillerResult`, `queryUnknownPayment`, `getPaymentByReference`, `getPaymentHistory` (contracts §2).
+**Public interface (`index.js`):** `createInquiry`, `payBill`, `handleBillerResult`, `queryUnknownPayment`, `retryUnknownPayments`, `getPaymentByReference`, `getPaymentHistory`, `createPaymentsRouter`.
 
-**Key rules:** only `domain/paymentState` transitions are legal; funds are held *before* the biller call; `Unknown` is never auto-refunded; duplicate idempotency keys and duplicate callbacks return the original result without re-charging; every state change writes `payment_event` + audit in the same transaction; agent commission = 40% of fee, credited on completion only.
+**Internal structure (one responsibility per folder):**
+`inquiry/inquiry.service.js` (bill inquiry + quote) ·
+`pay/pay.service.js` (pay orchestration: idempotency→fraud→hold→biller) ·
+`lifecycle/transitions.js` (state moves + events/audit) ·
+`lifecycle/complete.js` (capture + commission) ·
+`lifecycle/fail.js` (release → REFUNDED) ·
+`lifecycle/results.js` (sync/callback/retry outcome handling, UNKNOWN retries) ·
+`queries/queries.service.js` (lookup + history) ·
+`shared.js` (amount parsing, references, adapter resolution, error mapping) ·
+`payments.repository.js` · `dto.js` · `errors.js` · `publisher.js` · `routes.js` ·
+`payments.service.js` (thin facade re-exporting the split services).
 
-**API:** `/inquiries`, `/payments`, `/payments/{reference}/*`, `/callbacks/top-up-net`, plus Admin Console `GET /admin/payments/{reference}/audit`. The history endpoint feeds the console’s status timeline (durations computed in the UI from `payment_event` timestamps).
+**Key rules:** only `domain/paymentState` transitions; hold before biller call; `UNKNOWN` never auto-refunded; duplicate idempotency keys and duplicate callback `externalEventId`s return the original result without re-charging; event+audit written in the same transaction as each state change; events publish **after** commit (publisher.js, best-effort); payment reference is generated server-side (`PAY-YYYYMMDD-XXXXXXXX`).
 
-**Tests:** integration lifecycle paths; hard cases #1, #2, #3, #4, #6 (with integrations/accounts).
+**Fraud boundary (Sama swap point):** `fraud.stub.js` implements the frozen
+`evaluateFraud({account, billAmountEGP, dailyPaidAmountEGP?, paymentsLastMinute?, limitPolicy?, now?})`
+contract over the pure domain chain + active fee policy (daily/velocity counters
+zero-filled until the real service loads them). When `src/modules/fraud`
+exports its own `evaluateFraud`, `payments.service.js` prefers it automatically
+(`checkFraudWithStub`) — delete/retire the stub then; no Payments logic changes.
+
+**API:** `POST /inquiries` (201) · `POST /payments` (+ `Idempotency-Key`; 200 replay/failed, 201 completed, 202 unknown) · `GET /payments/{ref}` (owner/support) · `GET /payments/{ref}/history` (support/admin) · `POST /callbacks/top-up-net` (`X-TopUpNet-Secret`).
+
+**Tests:** `tests/integration/payments.test.js` (inquiry/pay/idempotency/refusal/commission/roles) · `tests/hard-cases/01-…` (duplicate), `02-…` (timeout→UNKNOWN), `03-…` (AquaCo refusal→refund), `06-…` (double callback). HTTP-level #4 lands when fraud service merges (velocity/daily counters become real).

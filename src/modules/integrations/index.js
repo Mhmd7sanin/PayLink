@@ -1,6 +1,8 @@
 const config = require("../../config");
 const { createElectroCoAdapter } = require("./electroco/electroco.adapter");
 const { BillerTimeoutError, BillerProtocolError } = require("./electroco/errors");
+const { createAquacoAdapter } = require("./aquaco/adapter");
+const { createTopUpNetAdapter, TopUpNetAdapterError } = require("./topupnet/adapter");
 
 // Integration factory (Adapter + Factory patterns): maps a biller code
 // to a builder that creates that biller's adapter from the central
@@ -19,9 +21,25 @@ const adapterFactories = new Map([
                 timeoutMs: config.integrations.electroco.timeoutMs,
                 ...overrides
             })
+    ],
+    [
+        "AQUACO",
+        (overrides = {}) =>
+            createAquacoAdapter({
+                baseUrl: config.aquaco.baseUrl,
+                timeoutMs: config.aquaco.timeoutMs,
+                ...overrides
+            })
+    ],
+    [
+        "TOPUPNET",
+        (overrides = {}) =>
+            createTopUpNetAdapter({
+                baseUrl: config.topupnet.baseUrl,
+                timeoutMs: config.topupnet.timeoutMs,
+                ...overrides
+            })
     ]
-    // AQUACO:   (Sama) registers createAquaCoAdapter here.
-    // TOPUPNET: (Judy) registers createTopUpNetAdapter here.
 ]);
 
 // Returns the adapter for a biller code (e.g. "ELECTROCO"), applying any
@@ -40,5 +58,6 @@ module.exports = {
     // (timeout => UNKNOWN/hold, protocol => contract bug) without
     // importing ElectroCo-internal files.
     BillerTimeoutError,
-    BillerProtocolError
+    BillerProtocolError,
+    TopUpNetAdapterError
 };
