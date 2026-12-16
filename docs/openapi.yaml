@@ -1238,11 +1238,12 @@ paths:
     get:
       tags: [Administration]
       operationId: adminGetSystemStatus
-      summary: Admin — aggregated DB/RabbitMQ health for the Admin Console (no secrets, no raw logs)
+      summary: Support/admin — aggregated DB/RabbitMQ health for the Admin Console (no secrets, no raw logs)
       responses:
         '200':
           description: Aggregated status (status is DEGRADED when a dependency is down)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SystemStatus' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
