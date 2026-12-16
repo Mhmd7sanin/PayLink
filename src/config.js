@@ -16,6 +16,23 @@ if (!Number.isInteger(electrocoTimeoutMs) || electrocoTimeoutMs <= 0) {
     );
 }
 
+// Positive-integer millisecond timeouts from the environment, following the
+// ElectroCo convention above: anything else fails fast at startup.
+// SYSTEM_STATUS_TIMEOUT_MS bounds each system-status dependency check;
+// DB_POOL_CONNECTION_TIMEOUT_MS bounds shared-pool connection checkout and
+// establishment for every database operation (see src/db/pool.js).
+function positiveIntFromEnv(name, fallback) {
+    const raw = process.env[name];
+    const value = raw === undefined ? fallback : Number(raw);
+    if (!Number.isInteger(value) || value <= 0) {
+        throw new Error(`${name} must be a positive integer, got: ${raw}`);
+    }
+    return value;
+}
+
+const systemStatusTimeoutMs = positiveIntFromEnv("SYSTEM_STATUS_TIMEOUT_MS", 3000);
+const dbPoolConnectionTimeoutMs = positiveIntFromEnv("DB_POOL_CONNECTION_TIMEOUT_MS", 5000);
+
 // AQUACO_MOCK_DELAY_MS=0 is a valid value, so presence is checked explicitly
 // instead of relying on Number(...) || default (which would discard 0).
 const aquacoMockDelayMs =
@@ -33,7 +50,8 @@ const config = {
         port: Number(process.env.DB_PORT) || 5432,
         database: process.env.DB_NAME || "paylink",
         user: process.env.DB_USER || "paylink",
-        password: process.env.DB_PASSWORD || ""
+        password: process.env.DB_PASSWORD || "",
+        connectionTimeoutMillis: dbPoolConnectionTimeoutMs
     },
 
     rabbitmq: {
@@ -74,6 +92,12 @@ const config = {
         mockHostPort: Number(process.env.AQUACO_MOCK_HOST_PORT) || 3102,
         mockMode: process.env.AQUACO_MOCK_MODE || "normal",
         mockDelayMs: aquacoMockDelayMs
+    },
+
+    // System-status endpoint (GET /admin/system/status): per-dependency
+    // timeout in milliseconds for the database/RabbitMQ health checks.
+    systemStatus: {
+        timeoutMs: systemStatusTimeoutMs
     }
 };
 
