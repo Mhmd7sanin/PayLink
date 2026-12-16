@@ -15,7 +15,11 @@ const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const request = require("supertest");
 
-const { createApp } = require("../../src/app");
+const { createPaymentsRouter } = require("../../src/modules/payments");
+const { createAccountsRouter } = require("../../src/modules/accounts");
+const { createCatalogRouter } = require("../../src/modules/catalog");
+const { createFeesRouter } = require("../../src/modules/fees");
+const express = require("express");
 const appPool = require("../../src/db/pool");
 const { createTestPool, resetTestDb } = require("../support/testDb");
 
@@ -25,9 +29,54 @@ let app;
 let testPool;
 let sequence = 0;
 
+// In-process fake billers: CI has no mock servers running, so payments
+// tests must not depend on localhost mock ports (real-wire coverage
+// lives in the integrations suites). Amounts mirror the seeded fixtures.
+function fakeAdapters() {
+    const electro = {
+        inquire: async () => ({ billAmountEGP: "350.00" }),
+        pay: async () => ({ outcome: "SUCCEEDED", billerReference: "EC-FAKE-001" }),
+        queryStatus: async () => ({ outcome: "SUCCEEDED", billerReference: "EC-FAKE-001" })
+    };
+    const aqua = {
+        inquire: async () => ({ billAmountEGP: "350.00" }),
+        pay: async () => ({ outcome: "SUCCEEDED", billerReference: "AQ-FAKE-001" }),
+        queryStatus: async () => ({ outcome: "SUCCEEDED", billerReference: "AQ-FAKE-001" })
+    };
+    const topup = {
+        inquire: async (_input, options) => ({ billAmountEGP: (options && options.amountEGP) || "100.00" }),
+        pay: async () => ({ outcome: "SUCCEEDED", billerReference: "TU-FAKE-001" }),
+        queryStatus: async () => ({ outcome: "SUCCEEDED", billerReference: "TU-FAKE-001" })
+    };
+    return { ELECTROCO: electro, AQUACO: aqua, TOPUPNET: topup };
+}
+
+// Minimal app for payments tests: real routers, injected fake adapters,
+// shared error shape (mirrors src/app.js without the static frontend).
+function createPaymentsTestApp() {
+    const testApp = express();
+    testApp.use(express.json());
+    testApp.use(createAccountsRouter());
+    testApp.use(createCatalogRouter());
+    testApp.use(createFeesRouter());
+    testApp.use(createPaymentsRouter({ adapters: fakeAdapters() }));
+    testApp.use((req, res) => {
+        res.status(404).json({ error: { code: "NOT_FOUND", message: "Not found" } });
+    });
+    testApp.use((error, req, res, next) => {
+        void next;
+        if (error && error.statusCode && error.code) {
+            return res.status(error.statusCode).json({ error: { code: error.code, message: error.message } });
+        }
+        console.error("Unhandled error:", error);
+        return res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
+    });
+    return testApp;
+}
+
 before(async () => {
     testPool = await createTestPool();
-    app = createApp();
+    app = createPaymentsTestApp();
 });
 
 after(async () => {
