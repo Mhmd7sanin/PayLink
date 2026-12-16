@@ -14,7 +14,10 @@ const { test, before, after, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const Decimal = require("decimal.js");
 
+const request = require("supertest");
+
 const appPool = require("../../src/db/pool");
+const { createApp } = require("../../src/app");
 const { createTestPool, resetTestDb } = require("../support/testDb");
 const fees = require("../../src/modules/fees");
 const { formatEGP } = require("../../src/domain/money");
@@ -33,13 +36,16 @@ const SEED = {
 
 const NOW = new Date("2026-12-10T12:00:00Z");
 
+let app;
 let testPool;
 let sequence = 0;
+let userSequence = 0;
 let createdFeeRuleIds = [];
 let createdPromotionIds = [];
 
 before(async () => {
     testPool = await createTestPool();
+    app = createApp();
 });
 
 after(async () => {
@@ -64,7 +70,66 @@ afterEach(async () => {
         createdPromotionIds = [];
     }
     await testPool.query("DELETE FROM biller WHERE biller_code LIKE 'TESTCO_%'");
+    // M3 admin tests may update seeded rules; always restore seed values.
+    await restoreSeedFeeRules();
 });
+
+// Restores the three seeded fee rules to their 002_seed.sql values.
+async function restoreSeedFeeRules() {
+    await testPool.query(
+        `UPDATE fee_rule
+         SET calculation_type = 'FIXED', fixed_amount = 2.50, percentage = NULL,
+             minimum_fee = NULL, effective_from = '2026-01-01T00:00:00Z',
+             effective_to = NULL, is_active = TRUE
+         WHERE rule_id = $1`,
+        [SEED.electrocoRuleId]
+    );
+    await testPool.query(
+        `UPDATE fee_rule
+         SET calculation_type = 'FIXED', fixed_amount = 2.50, percentage = NULL,
+             minimum_fee = NULL, effective_from = '2026-01-01T00:00:00Z',
+             effective_to = NULL, is_active = TRUE
+         WHERE rule_id = $1`,
+        [SEED.aquacoRuleId]
+    );
+    await testPool.query(
+        `UPDATE fee_rule
+         SET calculation_type = 'PERCENTAGE', fixed_amount = NULL, percentage = 1.5000,
+             minimum_fee = 1.00, effective_from = '2026-01-01T00:00:00Z',
+             effective_to = NULL, is_active = TRUE
+         WHERE rule_id = $1`,
+        [SEED.topupnetRuleId]
+    );
+}
+
+async function registerUser(role = "CUSTOMER") {
+    userSequence += 1;
+    const response = await request(app)
+        .post("/auth/register")
+        .send({
+            fullName: `Fees User ${userSequence}`,
+            phone: `0120000${String(userSequence).padStart(4, "0")}`,
+            password: "password123",
+            role
+        })
+        .expect(201);
+
+    return response.body;
+}
+
+function authHeader(body) {
+    return { Authorization: `Bearer ${body.accessToken}` };
+}
+
+async function getFeeRuleRow(ruleId) {
+    const result = await testPool.query(
+        `SELECT rule_id, service_id, calculation_type, fixed_amount, percentage,
+                minimum_fee, effective_from, effective_to, is_active
+         FROM fee_rule WHERE rule_id = $1`,
+        [ruleId]
+    );
+    return result.rows[0] || null;
+}
 
 async function insertTestBiller(status = "ACTIVE") {
     sequence += 1;
@@ -606,4 +671,411 @@ test("M1 commission export remains available through the fees public interface",
     });
     assert.equal(Decimal.isDecimal(commission.commissionAmountEGP), true);
     assert.equal(formatEGP(commission.commissionAmountEGP), "1.00");
+});
+
+// --- Milestone 3: fee-rule administration -------------------------------------
+
+test("ADMIN can list all seeded fee rules with correct DTO fields and money formatting", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const response = await request(app)
+        .get("/admin/fee-rules")
+        .set(authHeader(admin))
+        .expect(200);
+
+    assert.ok(Array.isArray(response.body));
+    assert.ok(response.body.length >= 3);
+
+    const electro = response.body.find((r) => r.ruleId === SEED.electrocoRuleId);
+    assert.ok(electro);
+    assert.equal(electro.serviceId, SEED.electrocoServiceId);
+    assert.equal(electro.calculationType, "FIXED");
+    assert.equal(electro.fixedAmountEGP, "2.50");
+    assert.equal(electro.percentage, null);
+    assert.equal(electro.minimumFeeEGP, null);
+    assert.equal(electro.effectiveFrom, "2026-01-01T00:00:00.000Z");
+    assert.equal(electro.effectiveTo, null);
+    assert.equal(electro.isActive, true);
+
+    const topup = response.body.find((r) => r.ruleId === SEED.topupnetRuleId);
+    assert.ok(topup);
+    assert.equal(topup.calculationType, "PERCENTAGE");
+    assert.equal(topup.fixedAmountEGP, null);
+    assert.equal(topup.percentage, "1.5000");
+    assert.equal(topup.minimumFeeEGP, "1.00");
+    assert.equal(topup.isActive, true);
+
+    // Deterministic relative order of the seeded rules: service_id ASC.
+    const seededOrder = response.body
+        .map((r) => r.ruleId)
+        .filter((id) => [SEED.electrocoRuleId, SEED.aquacoRuleId, SEED.topupnetRuleId].includes(id));
+    assert.deepEqual(seededOrder, [SEED.electrocoRuleId, SEED.aquacoRuleId, SEED.topupnetRuleId]);
+});
+
+test("inactive fee rules are included in the ADMIN list", async () => {
+    const { billerId } = await insertTestBiller();
+    const serviceId = await insertTestService(billerId);
+    const inactiveRuleId = await insertFeeRule({
+        serviceId,
+        fixedAmount: "5.00",
+        effectiveFrom: "2026-01-01T00:00:00Z",
+        isActive: false
+    });
+
+    const admin = await registerUser("ADMIN");
+    const response = await request(app)
+        .get("/admin/fee-rules")
+        .set(authHeader(admin))
+        .expect(200);
+
+    const found = response.body.find((r) => r.ruleId === inactiveRuleId);
+    assert.ok(found);
+    assert.equal(found.isActive, false);
+    assert.equal(found.fixedAmountEGP, "5.00");
+});
+
+test("CUSTOMER, AGENT and SUPPORT cannot list or update fee rules; anonymous gets 401", async () => {
+    for (const role of ["CUSTOMER", "AGENT", "SUPPORT_EMPLOYEE"]) {
+        const user = await registerUser(role);
+
+        await request(app)
+            .get("/admin/fee-rules")
+            .set(authHeader(user))
+            .expect(403);
+
+        await request(app)
+            .patch(`/admin/fee-rules/${SEED.electrocoRuleId}`)
+            .set(authHeader(user))
+            .send({ fixedAmountEGP: "9.99" })
+            .expect(403);
+    }
+
+    await request(app).get("/admin/fee-rules").expect(401);
+    await request(app)
+        .patch(`/admin/fee-rules/${SEED.electrocoRuleId}`)
+        .send({ fixedAmountEGP: "9.99" })
+        .expect(401);
+    await request(app)
+        .get("/admin/fee-rules")
+        .set("Authorization", "Bearer invalid")
+        .expect(401);
+
+    const row = await getFeeRuleRow(SEED.electrocoRuleId);
+    assert.equal(row.fixed_amount, "2.50");
+    assert.equal(row.is_active, true);
+});
+
+test("ADMIN can update a FIXED rule's fixedAmountEGP (DB row, audit and quote all reflect it)", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const response = await request(app)
+        .patch(`/admin/fee-rules/${SEED.electrocoRuleId}`)
+        .set(authHeader(admin))
+        .send({ fixedAmountEGP: "3.25" })
+        .expect(200);
+
+    assert.equal(response.body.ruleId, SEED.electrocoRuleId);
+    assert.equal(response.body.fixedAmountEGP, "3.25");
+    assert.equal(response.body.calculationType, "FIXED");
+
+    const row = await getFeeRuleRow(SEED.electrocoRuleId);
+    assert.equal(row.fixed_amount, "3.25");
+
+    const audit = await testPool.query(
+        "SELECT actor_account_id, target_type, target_id, reason FROM audit_log WHERE action = 'FEE_RULE_UPDATED'"
+    );
+    assert.equal(audit.rows.length, 1);
+    assert.equal(audit.rows[0].actor_account_id, admin.account.accountId);
+    assert.equal(audit.rows[0].target_type, "FeeRule");
+    assert.equal(audit.rows[0].target_id, SEED.electrocoRuleId);
+    assert.match(audit.rows[0].reason, /2\.50/);
+    assert.match(audit.rows[0].reason, /3\.25/);
+
+    const quote = await fees.getFeeQuote({
+        serviceId: SEED.electrocoServiceId,
+        billAmountEGP: "350.00",
+        at: NOW
+    });
+    assertFee(quote, "3.25");
+    assert.equal(quote.feeRule.ruleId, SEED.electrocoRuleId);
+});
+
+test("ADMIN can update a PERCENTAGE rule's percentage and minimumFeeEGP", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const percentageResponse = await request(app)
+        .patch(`/admin/fee-rules/${SEED.topupnetRuleId}`)
+        .set(authHeader(admin))
+        .send({ percentage: "2.0000" })
+        .expect(200);
+    assert.equal(percentageResponse.body.percentage, "2.0000");
+
+    const minimumResponse = await request(app)
+        .patch(`/admin/fee-rules/${SEED.topupnetRuleId}`)
+        .set(authHeader(admin))
+        .send({ minimumFeeEGP: "1.50" })
+        .expect(200);
+    assert.equal(minimumResponse.body.percentage, "2.0000");
+    assert.equal(minimumResponse.body.minimumFeeEGP, "1.50");
+
+    const row = await getFeeRuleRow(SEED.topupnetRuleId);
+    assert.equal(row.percentage, "2.0000");
+    assert.equal(row.minimum_fee, "1.50");
+    assert.equal(row.fixed_amount, null);
+
+    // 100.00 at 2% = 2.00, above the 1.50 minimum; 50.00 at 2% = 1.00, raised to 1.50.
+    const quote = await fees.getFeeQuote({
+        serviceId: SEED.topupnetServiceId,
+        billAmountEGP: "100.00",
+        at: NOW
+    });
+    assertFee(quote, "2.00");
+    const minimumQuote = await fees.getFeeQuote({
+        serviceId: SEED.topupnetServiceId,
+        billAmountEGP: "50.00",
+        at: NOW
+    });
+    assertFee(minimumQuote, "1.50");
+});
+
+test("ADMIN can clear minimumFeeEGP using null", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const response = await request(app)
+        .patch(`/admin/fee-rules/${SEED.topupnetRuleId}`)
+        .set(authHeader(admin))
+        .send({ minimumFeeEGP: null })
+        .expect(200);
+
+    assert.equal(response.body.minimumFeeEGP, null);
+
+    const row = await getFeeRuleRow(SEED.topupnetRuleId);
+    assert.equal(row.minimum_fee, null);
+
+    // 50.00 at 1.5% = 0.75, no longer raised to a minimum.
+    const quote = await fees.getFeeQuote({
+        serviceId: SEED.topupnetServiceId,
+        billAmountEGP: "50.00",
+        at: NOW
+    });
+    assertFee(quote, "0.75");
+});
+
+test("updating isActive changes the rule's active status and quote behavior", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const response = await request(app)
+        .patch(`/admin/fee-rules/${SEED.electrocoRuleId}`)
+        .set(authHeader(admin))
+        .send({ isActive: false })
+        .expect(200);
+    assert.equal(response.body.isActive, false);
+
+    const row = await getFeeRuleRow(SEED.electrocoRuleId);
+    assert.equal(row.is_active, false);
+
+    await assert.rejects(
+        fees.getFeeQuote({
+            serviceId: SEED.electrocoServiceId,
+            billAmountEGP: "350.00",
+            at: NOW
+        }),
+        (error) => error.statusCode === 500 && error.code === "FEE_RULE_NOT_FOUND"
+    );
+
+    const reactivated = await request(app)
+        .patch(`/admin/fee-rules/${SEED.electrocoRuleId}`)
+        .set(authHeader(admin))
+        .send({ isActive: true })
+        .expect(200);
+    assert.equal(reactivated.body.isActive, true);
+});
+
+test("empty patch, unknown fields and forbidden fields return 400 and leave the row unchanged", async () => {
+    const admin = await registerUser("ADMIN");
+    const badPatches = [
+        {},
+        { bogusField: "x" },
+        { calculationType: "PERCENTAGE" },
+        { serviceId: SEED.aquacoServiceId },
+        { ruleId: SEED.aquacoRuleId },
+        { effectiveFrom: "2027-01-01T00:00:00Z" },
+        { effectiveTo: "2027-01-01T00:00:00Z" }
+    ];
+
+    for (const patch of badPatches) {
+        const response = await request(app)
+            .patch(`/admin/fee-rules/${SEED.electrocoRuleId}`)
+            .set(authHeader(admin))
+            .send(patch)
+            .expect(400);
+        assert.equal(response.body.error.code, "VALIDATION_ERROR");
+    }
+
+    const row = await getFeeRuleRow(SEED.electrocoRuleId);
+    assert.equal(row.calculation_type, "FIXED");
+    assert.equal(row.fixed_amount, "2.50");
+    assert.equal(row.service_id, SEED.electrocoServiceId);
+});
+
+test("irrelevant fields for the rule's calculationType return 400 and leave rows unchanged", async () => {
+    const admin = await registerUser("ADMIN");
+
+    // FIXED ElectroCo rule: percentage and minimumFeeEGP are irrelevant.
+    for (const patch of [{ percentage: "2.0000" }, { percentage: null }, { minimumFeeEGP: "1.00" }, { minimumFeeEGP: null }]) {
+        const response = await request(app)
+            .patch(`/admin/fee-rules/${SEED.electrocoRuleId}`)
+            .set(authHeader(admin))
+            .send(patch)
+            .expect(400);
+        assert.equal(response.body.error.code, "VALIDATION_ERROR");
+    }
+
+    // PERCENTAGE TopUpNet rule: fixedAmountEGP is irrelevant.
+    const pctResponse = await request(app)
+        .patch(`/admin/fee-rules/${SEED.topupnetRuleId}`)
+        .set(authHeader(admin))
+        .send({ fixedAmountEGP: "3.00" })
+        .expect(400);
+    assert.equal(pctResponse.body.error.code, "VALIDATION_ERROR");
+
+    const electro = await getFeeRuleRow(SEED.electrocoRuleId);
+    assert.equal(electro.fixed_amount, "2.50");
+    assert.equal(electro.percentage, null);
+    assert.equal(electro.minimum_fee, null);
+
+    const topup = await getFeeRuleRow(SEED.topupnetRuleId);
+    assert.equal(topup.percentage, "1.5000");
+    assert.equal(topup.minimum_fee, "1.00");
+    assert.equal(topup.fixed_amount, null);
+});
+
+test("clearing the required amount for the rule type returns 400 (resulting configuration validated)", async () => {
+    const admin = await registerUser("ADMIN");
+
+    await request(app)
+        .patch(`/admin/fee-rules/${SEED.electrocoRuleId}`)
+        .set(authHeader(admin))
+        .send({ fixedAmountEGP: null })
+        .expect(400);
+
+    await request(app)
+        .patch(`/admin/fee-rules/${SEED.topupnetRuleId}`)
+        .set(authHeader(admin))
+        .send({ percentage: null })
+        .expect(400);
+
+    assert.equal((await getFeeRuleRow(SEED.electrocoRuleId)).fixed_amount, "2.50");
+    assert.equal((await getFeeRuleRow(SEED.topupnetRuleId)).percentage, "1.5000");
+});
+
+test("negative money, >2dp money, invalid percentage and non-boolean isActive return 400 unchanged", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const badElectroPatches = [
+        { fixedAmountEGP: "-1.00" },
+        { fixedAmountEGP: "1.234" },
+        { fixedAmountEGP: "not-money" },
+        { fixedAmountEGP: 2.5 },
+        { isActive: "yes" },
+        { isActive: 1 }
+    ];
+    for (const patch of badElectroPatches) {
+        const response = await request(app)
+            .patch(`/admin/fee-rules/${SEED.electrocoRuleId}`)
+            .set(authHeader(admin))
+            .send(patch)
+            .expect(400);
+        assert.equal(response.body.error.code, "VALIDATION_ERROR");
+    }
+
+    const badTopupPatches = [
+        { minimumFeeEGP: "-0.50" },
+        { minimumFeeEGP: "1.234" },
+        { percentage: "-1.5000" },
+        { percentage: "1.00001" },
+        { percentage: "abc" },
+        { percentage: 1.5 }
+    ];
+    for (const patch of badTopupPatches) {
+        const response = await request(app)
+            .patch(`/admin/fee-rules/${SEED.topupnetRuleId}`)
+            .set(authHeader(admin))
+            .send(patch)
+            .expect(400);
+        assert.equal(response.body.error.code, "VALIDATION_ERROR");
+    }
+
+    const electro = await getFeeRuleRow(SEED.electrocoRuleId);
+    assert.equal(electro.fixed_amount, "2.50");
+    assert.equal(electro.is_active, true);
+
+    const topup = await getFeeRuleRow(SEED.topupnetRuleId);
+    assert.equal(topup.percentage, "1.5000");
+    assert.equal(topup.minimum_fee, "1.00");
+});
+
+test("unknown rule UUID returns 404 FEE_RULE_NOT_FOUND and malformed UUID returns 400", async () => {
+    const admin = await registerUser("ADMIN");
+
+    const notFound = await request(app)
+        .patch("/admin/fee-rules/99999999-9999-4999-8999-999999999999")
+        .set(authHeader(admin))
+        .send({ fixedAmountEGP: "3.00" })
+        .expect(404);
+    assert.equal(notFound.body.error.code, "FEE_RULE_NOT_FOUND");
+
+    const malformed = await request(app)
+        .patch("/admin/fee-rules/not-a-uuid")
+        .set(authHeader(admin))
+        .send({ fixedAmountEGP: "3.00" })
+        .expect(400);
+    assert.equal(malformed.body.error.code, "VALIDATION_ERROR");
+
+    await assert.rejects(
+        fees.updateFeeRule(admin.account.accountId, "not-a-uuid", { fixedAmountEGP: "3.00" }),
+        (error) => error.statusCode === 400 && error.code === "VALIDATION_ERROR"
+    );
+});
+
+test("public listFeeRules/updateFeeRule functions work and map errors", async () => {
+    const admin = await registerUser("ADMIN");
+    const actorAccountId = admin.account.accountId;
+
+    const rules = await fees.listFeeRules();
+    assert.ok(Array.isArray(rules));
+    assert.ok(rules.some((r) => r.ruleId === SEED.electrocoRuleId));
+
+    const updated = await fees.updateFeeRule(actorAccountId, SEED.electrocoRuleId, {
+        fixedAmountEGP: "6.00"
+    });
+    assert.equal(updated.fixedAmountEGP, "6.00");
+    assert.equal((await getFeeRuleRow(SEED.electrocoRuleId)).fixed_amount, "6.00");
+
+    await assert.rejects(
+        fees.updateFeeRule(actorAccountId, SEED.electrocoRuleId, {}),
+        (error) => error.statusCode === 400
+    );
+    await assert.rejects(
+        fees.updateFeeRule(actorAccountId, "99999999-9999-4999-8999-999999999999", { isActive: true }),
+        (error) => error.statusCode === 404 && error.code === "FEE_RULE_NOT_FOUND"
+    );
+});
+
+test("fee-rule update rolls back completely when the audit write fails", async () => {
+    // Nonexistent actor -> audit_log FK violation inside the transaction,
+    // after the rule would have been updated: everything must roll back.
+    await assert.rejects(
+        fees.updateFeeRule("99999999-9999-4999-8999-999999999999", SEED.electrocoRuleId, {
+            fixedAmountEGP: "7.77"
+        })
+    );
+
+    const row = await getFeeRuleRow(SEED.electrocoRuleId);
+    assert.equal(row.fixed_amount, "2.50");
+
+    const audit = await testPool.query(
+        "SELECT COUNT(*)::int AS count FROM audit_log WHERE action = 'FEE_RULE_UPDATED'"
+    );
+    assert.equal(audit.rows[0].count, 0);
 });

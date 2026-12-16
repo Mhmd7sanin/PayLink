@@ -28,4 +28,62 @@ async function findEffectiveFeeRuleByServiceId(serviceId, at, client) {
     return result.rows[0] || null;
 }
 
-module.exports = { findEffectiveFeeRuleByServiceId };
+// Lists every fee rule (active and inactive) in deterministic order:
+// service_id ASC, effective_from DESC NULLS LAST, rule_id ASC.
+async function findAllFeeRules(client) {
+    const result = await db(client).query(
+        `SELECT ${FEE_RULE_COLUMNS}
+         FROM fee_rule
+         ORDER BY service_id ASC, effective_from DESC NULLS LAST, rule_id ASC`
+    );
+    return result.rows;
+}
+
+// Finds a fee rule row by id (any status), or null when it does not exist.
+// With lock=true the row is locked FOR UPDATE (call inside a transaction).
+async function findFeeRuleById(ruleId, client, { lock = false } = {}) {
+    const result = await db(client).query(
+        `SELECT ${FEE_RULE_COLUMNS} FROM fee_rule WHERE rule_id = $1${lock ? " FOR UPDATE" : ""}`,
+        [ruleId]
+    );
+    return result.rows[0] || null;
+}
+
+// Updates only the provided fee-rule fields and returns the row. Patch keys
+// use API naming (fixedAmountEGP, percentage, minimumFeeEGP, isActive);
+// null values clear the column.
+async function updateFeeRule(client, ruleId, patch) {
+    const assignments = [];
+    const values = [];
+
+    if (patch.fixedAmountEGP !== undefined) {
+        values.push(patch.fixedAmountEGP);
+        assignments.push(`fixed_amount = $${values.length}`);
+    }
+    if (patch.percentage !== undefined) {
+        values.push(patch.percentage);
+        assignments.push(`percentage = $${values.length}`);
+    }
+    if (patch.minimumFeeEGP !== undefined) {
+        values.push(patch.minimumFeeEGP);
+        assignments.push(`minimum_fee = $${values.length}`);
+    }
+    if (patch.isActive !== undefined) {
+        values.push(patch.isActive);
+        assignments.push(`is_active = $${values.length}`);
+    }
+
+    values.push(ruleId);
+    const result = await db(client).query(
+        `UPDATE fee_rule SET ${assignments.join(", ")} WHERE rule_id = $${values.length} RETURNING ${FEE_RULE_COLUMNS}`,
+        values
+    );
+    return result.rows[0] || null;
+}
+
+module.exports = {
+    findEffectiveFeeRuleByServiceId,
+    findAllFeeRules,
+    findFeeRuleById,
+    updateFeeRule
+};
