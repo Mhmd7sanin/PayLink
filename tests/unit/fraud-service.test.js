@@ -4,16 +4,20 @@ const assert = require("node:assert/strict");
 const fraudModule = require("../../src/modules/fraud");
 const { evaluateFraud } = fraudModule;
 
-// Same values as the active payment_limit_policy seed row (brief section 2.6),
-// in the camelCase shape the domain expects.
+// The actual Fees PaymentLimitPolicyDto shape (src/modules/fees/dto.js):
+// EGP-suffixed money fields plus limitPolicyId/isActive metadata. Values are
+// the seeded active policy (brief section 2.6). The Service accepts only this
+// shape and maps it to the domain policy internally (Milestone 2).
 const LIMIT_POLICY = {
-    minSinglePayment: "5.00",
-    maxSinglePayment: "10000.00",
-    basicDailyLimit: "5000.00",
-    verifiedDailyLimit: "30000.00",
+    limitPolicyId: "90000000-0000-4000-8000-000000000001",
+    minSinglePaymentEGP: "5.00",
+    maxSinglePaymentEGP: "10000.00",
+    basicDailyLimitEGP: "5000.00",
+    verifiedDailyLimitEGP: "30000.00",
     maxPaymentsInWindow: 5,
     velocityWindowSeconds: 60,
-    blockDurationMinutes: 10
+    blockDurationMinutes: 10,
+    isActive: true
 };
 
 const NOW = new Date("2026-12-10T12:00:00Z");
@@ -345,4 +349,95 @@ test("a snake_case limit policy is rejected: the camelCase DTO is the contract",
     };
 
     assert.throws(() => evaluateFraud(baseInput({ limitPolicy: snakeCasePolicy })), /Invalid money amount/);
+});
+
+test("a complete Fees DTO produces the correct domain policy", () => {
+    // Custom DTO values (not the seeded defaults) must drive the decision:
+    // money fields are mapped from their EGP-suffixed names, ints forwarded.
+    const customPolicy = {
+        ...LIMIT_POLICY,
+        minSinglePaymentEGP: "10.00",
+        blockDurationMinutes: 15
+    };
+
+    assert.equal(
+        evaluateFraud(baseInput({ limitPolicy: customPolicy, billAmountEGP: "9.99" })).code,
+        "BELOW_MINIMUM_SINGLE_PAYMENT"
+    );
+
+    const velocity = evaluateFraud(baseInput({ limitPolicy: customPolicy, paymentsLastMinute: 6 }));
+    assert.equal(velocity.code, "VELOCITY_LIMIT_EXCEEDED");
+    assert.equal(velocity.blockedUntil.toISOString(), "2026-12-10T12:15:00.000Z");
+});
+
+test("limitPolicyId and isActive do not affect the Fraud decision", () => {
+    const baseResult = evaluateFraud(baseInput());
+    const alteredMeta = evaluateFraud(
+        baseInput({
+            limitPolicy: {
+                ...LIMIT_POLICY,
+                limitPolicyId: "99999999-9999-4999-8999-999999999999",
+                isActive: false
+            },
+            paymentsLastMinute: 6
+        })
+    );
+    const baseVelocityResult = evaluateFraud(baseInput({ paymentsLastMinute: 6 }));
+
+    assert.deepEqual(baseResult, evaluateFraud(baseInput()));
+    assert.deepEqual(alteredMeta, baseVelocityResult);
+});
+
+test("missing required Fees DTO fields are rejected", () => {
+    const moneyFields = [
+        "minSinglePaymentEGP",
+        "maxSinglePaymentEGP",
+        "basicDailyLimitEGP",
+        "verifiedDailyLimitEGP"
+    ];
+    const integerFields = ["maxPaymentsInWindow", "velocityWindowSeconds", "blockDurationMinutes"];
+
+    for (const field of moneyFields) {
+        const limitPolicy = { ...LIMIT_POLICY };
+        delete limitPolicy[field];
+
+        assert.throws(() => evaluateFraud(baseInput({ limitPolicy })), /Invalid money amount/);
+    }
+
+    for (const field of integerFields) {
+        const limitPolicy = { ...LIMIT_POLICY };
+        delete limitPolicy[field];
+
+        assert.throws(
+            () => evaluateFraud(baseInput({ limitPolicy })),
+            new RegExp(`${field} must be a positive integer`)
+        );
+    }
+});
+
+test("the old domain-camelCase policy shape is not accepted through the Service", () => {
+    const domainCamelCasePolicy = {
+        minSinglePayment: "5.00",
+        maxSinglePayment: "10000.00",
+        basicDailyLimit: "5000.00",
+        verifiedDailyLimit: "30000.00",
+        maxPaymentsInWindow: 5,
+        velocityWindowSeconds: 60,
+        blockDurationMinutes: 10
+    };
+
+    assert.throws(
+        () => evaluateFraud(baseInput({ limitPolicy: domainCamelCasePolicy })),
+        /Invalid money amount/
+    );
+});
+
+test("null or missing limit policy preserves the existing domain error", () => {
+    const missing = baseInput();
+    delete missing.limitPolicy;
+
+    assert.throws(() => evaluateFraud(baseInput({ limitPolicy: null })), /Limit policy is required/);
+    assert.throws(() => evaluateFraud(missing), /Limit policy is required/);
+    assert.throws(() => evaluateFraud(baseInput({ limitPolicy: undefined })), /Limit policy is required/);
+    assert.throws(() => evaluateFraud(baseInput({ limitPolicy: "policy" })), /Limit policy is required/);
 });

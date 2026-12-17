@@ -94,7 +94,7 @@ updatePaymentLimitPolicy(actorAccountId, policy)                 -> Promise<Paym
 evaluateFraud({ account, billAmountEGP, limitPolicy, dailyPaidAmountEGP, paymentsLastMinute, now })
                                                                -> domain result { allowed, code, reason, blockedUntil }
 //   account: Accounts DTO (blockedUntil key always present: null | ISO string)
-//   limitPolicy: camelCase LimitPolicy DTO (see fees above)
+//   limitPolicy: PaymentLimitPolicyDto returned by Fees (see mapping below — the old domain-camelCase shape is NOT accepted)
 //   dailyPaidAmountEGP: eligible previous bill amounts today, EXCLUDING current INITIATED (domain adds billAmountEGP)
 //   paymentsLastMinute: attempts within limitPolicy.velocityWindowSeconds, INCLUDING current INITIATED (sixth attempt rejected at max 5)
 //   Service strictly validates explicit accountStatus (ACTIVE|BLOCKED), present blockedUntil (null | ISO string), and explicit metrics; synchronous

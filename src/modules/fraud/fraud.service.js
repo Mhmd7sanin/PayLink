@@ -9,6 +9,9 @@ const { parseEGP } = require("../../domain/money");
 //                       current INITIATED payment (the domain adds billAmountEGP)
 //   paymentsLastMinute  attempts in limitPolicy.velocityWindowSeconds,
 //                       INCLUDING the current INITIATED attempt
+// limitPolicy is the Fees PaymentLimitPolicyDto (EGP-suffixed money fields);
+// it is mapped to the domain policy shape below. limitPolicyId/isActive are
+// metadata and are excluded. The old domain-camelCase shape is not accepted.
 // The domain keeps its defaults for direct callers; this service never relies
 // on them — account/blockedUntil/status and both metrics must be explicit.
 
@@ -80,6 +83,27 @@ function validatePaymentsLastMinute(paymentsLastMinute) {
     }
 }
 
+// Maps the Fees PaymentLimitPolicyDto to the exact shape domain/fraud
+// expects: the four EGP-suffixed money fields are renamed, the three integer
+// fields are forwarded unchanged, and limitPolicyId/isActive are excluded.
+// Non-object policies pass through so the domain keeps throwing its existing
+// "Limit policy is required" error.
+function toDomainLimitPolicy(limitPolicy) {
+    if (!limitPolicy || typeof limitPolicy !== "object") {
+        return limitPolicy;
+    }
+
+    return {
+        minSinglePayment: limitPolicy.minSinglePaymentEGP,
+        maxSinglePayment: limitPolicy.maxSinglePaymentEGP,
+        basicDailyLimit: limitPolicy.basicDailyLimitEGP,
+        verifiedDailyLimit: limitPolicy.verifiedDailyLimitEGP,
+        maxPaymentsInWindow: limitPolicy.maxPaymentsInWindow,
+        velocityWindowSeconds: limitPolicy.velocityWindowSeconds,
+        blockDurationMinutes: limitPolicy.blockDurationMinutes
+    };
+}
+
 function evaluateFraud(input) {
     if (!input || typeof input !== "object") {
         throw new TypeError("evaluateFraud input is required");
@@ -108,7 +132,7 @@ function evaluateFraud(input) {
         billAmountEGP,
         dailyPaidAmountEGP,
         paymentsLastMinute,
-        limitPolicy,
+        limitPolicy: toDomainLimitPolicy(limitPolicy),
         now
     });
 }

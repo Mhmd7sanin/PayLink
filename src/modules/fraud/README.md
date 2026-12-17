@@ -8,7 +8,7 @@
 
 **Caller obligations (Payments, future milestone):**
 - `account`: Accounts DTO from `getAccountById` — `blockedUntil` key always present (`null` or ISO string), `verificationLevel` `BASIC`/`VERIFIED` for customers (`null` for non-customers, which the domain rejects: pass the customer's account, including for agent-on-behalf).
-- `limitPolicy`: camelCase DTO `{ minSinglePayment, maxSinglePayment, basicDailyLimit, verifiedDailyLimit, maxPaymentsInWindow, velocityWindowSeconds, blockDurationMinutes }` — proposed `getActivePaymentLimitPolicy()` (fees; snake_case DB rows are not accepted).
+- `limitPolicy`: the Fees `PaymentLimitPolicyDto` from `getActivePaymentLimitPolicy()` (`{ limitPolicyId, minSinglePaymentEGP, maxSinglePaymentEGP, basicDailyLimitEGP, verifiedDailyLimitEGP, maxPaymentsInWindow, velocityWindowSeconds, blockDurationMinutes, isActive }`). Fraud maps the four EGP-suffixed money fields to the domain shape, forwards the integers unchanged, and excludes `limitPolicyId`/`isActive`. The old domain-camelCase and snake_case shapes are not accepted.
 - `dailyPaidAmountEGP`: eligible previous bill amounts today, **excluding** the current INITIATED payment (the domain adds `billAmountEGP`).
 - `paymentsLastMinute`: attempts within `limitPolicy.velocityWindowSeconds`, **including** the current INITIATED attempt (sixth attempt rejected at max 5).
 
