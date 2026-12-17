@@ -12,6 +12,7 @@ const { createAccountsRouter } = require("./modules/accounts");
 const { createCatalogRouter } = require("./modules/catalog");
 const { createFeesRouter } = require("./modules/fees");
 const { createNotificationsRouter } = require("./modules/notifications");
+const { createPaymentsRouter } = require("./modules/payments");
 const publicDir = path.join(__dirname, "..", "public");
 
 // Builds the Express application without starting a server,
@@ -29,6 +30,7 @@ function createApp({ systemStatusDependencies } = {}) {
     app.use(createAccountsRouter());
     app.use(createCatalogRouter());
     app.use(createFeesRouter());
+    app.use(createPaymentsRouter());
     app.use(createNotificationsRouter({ systemStatusDependencies }));
 
     app.get("/health", (req, res) => {

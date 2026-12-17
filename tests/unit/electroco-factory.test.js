@@ -182,7 +182,9 @@ test("an injected fetchImpl reaches the adapter while config defaults apply", as
 
 test("unsupported biller codes are rejected with a clear error", () => {
     const { factory } = loadModules({});
-    assert.throws(() => factory.getAdapter("AQUACO"), /No adapter registered for biller code: AQUACO/);
+    // AQUACO/TOPUPNET are registered by the payments integration work;
+    // only genuinely unknown codes (and wrong case) are rejected now.
+    assert.throws(() => factory.getAdapter("NOPECO"), /No adapter registered for biller code: NOPECO/);
     assert.throws(() => factory.getAdapter("electroco"), /No adapter registered for biller code: electroco/);
     assert.throws(() => factory.getAdapter(""), /No adapter registered for biller code/);
 });
