@@ -9,7 +9,7 @@ const { formatEGP } = require("../../src/domain/money");
 
 const CONFIG_PATH = require.resolve("../../src/config");
 const INDEX_PATH = require.resolve("../../src/modules/integrations/index");
-const ENV_KEYS = ["ELECTROCO_BASE_URL", "ELECTROCO_TIMEOUT_MS"];
+const ENV_KEYS = ["ELECTROCO_BASE_URL", "ELECTROCO_TIMEOUT_MS", "ELECTROCO_API_KEY", "ELECTROCO_SIGNING_SECRET"];
 
 // Drops the cached config/factory modules so the next require re-reads env.
 function purgeModules() {
@@ -89,6 +89,8 @@ test("default ElectroCo configuration is used when env vars are absent", () => {
     const { config } = loadModules({});
     assert.deepEqual(config.integrations.electroco, {
         baseUrl: "http://localhost:9101",
+        apiKey: "paylink-dev",
+        signingSecret: "electroco-dev-secret",
         timeoutMs: 10000
     });
 });
@@ -100,6 +102,8 @@ test("custom ELECTROCO_* env vars are parsed into the config", () => {
     });
     assert.deepEqual(config.integrations.electroco, {
         baseUrl: "http://configured.test:9999",
+        apiKey: "paylink-dev",
+        signingSecret: "electroco-dev-secret",
         timeoutMs: 2500
     });
 });
@@ -116,7 +120,7 @@ test("invalid ELECTROCO_TIMEOUT_MS values are rejected at config load", () => {
 test('getAdapter("ELECTROCO") returns a working adapter with the shared interface', async () => {
     const { factory } = loadModules({});
     const { fetchImpl, calls } = fakeFetch(async () =>
-        jsonResponse(200, { meterNumber: "123456789", amountEGP: "350.00" })
+        jsonResponse(200, { meterId: "123456789", amountPiasters: 35000 })
     );
     const adapter = factory.getAdapter("ELECTROCO", { fetchImpl });
 
@@ -132,18 +136,18 @@ test('getAdapter("ELECTROCO") returns a working adapter with the shared interfac
 test("the configured base URL reaches the ElectroCo adapter", async () => {
     const { factory } = loadModules({ ELECTROCO_BASE_URL: "http://configured.test:9999" });
     const { fetchImpl, calls } = fakeFetch(async () =>
-        jsonResponse(200, { meterNumber: "123456789", amountEGP: "350.00" })
+        jsonResponse(200, { meterId: "123456789", amountPiasters: 35000 })
     );
     const adapter = factory.getAdapter("ELECTROCO", { fetchImpl });
 
     await adapter.inquire({ meter_number: "123456789" });
 
-    assert.equal(calls[0].url, "http://configured.test:9999/bills/123456789");
+    assert.equal(calls[0].url, "http://configured.test:9999/v2/bills/123456789");
 });
 
 test("the configured timeout reaches the ElectroCo adapter", async () => {
     const { factory } = loadModules({ ELECTROCO_TIMEOUT_MS: "10" });
-    const { fetchImpl } = delayedFetch(80, { meterNumber: "123456789", amountEGP: "350.00" });
+    const { fetchImpl } = delayedFetch(80, { meterId: "123456789", amountPiasters: 35000 });
     const adapter = factory.getAdapter("ELECTROCO", { fetchImpl });
 
     await assert.rejects(adapter.inquire({ meter_number: "123456789" }), BillerTimeoutError);
@@ -152,8 +156,8 @@ test("the configured timeout reaches the ElectroCo adapter", async () => {
 test("constructor overrides are respected over the configured values", async () => {
     const { factory } = loadModules({});
     const { fetchImpl, calls } = delayedFetch(80, {
-        meterNumber: "123456789",
-        amountEGP: "350.00"
+        meterId: "123456789",
+        amountPiasters: 35000
     });
     const adapter = factory.getAdapter("ELECTROCO", {
         baseUrl: "http://override.test",
@@ -164,20 +168,20 @@ test("constructor overrides are respected over the configured values", async () 
     const result = await adapter.inquire({ meter_number: "123456789" });
 
     assert.equal(formatEGP(result.billAmountEGP), "350.00");
-    assert.equal(calls[0].url, "http://override.test/bills/123456789");
+    assert.equal(calls[0].url, "http://override.test/v2/bills/123456789");
 });
 
 test("an injected fetchImpl reaches the adapter while config defaults apply", async () => {
     const { factory } = loadModules({});
     const { fetchImpl, calls } = fakeFetch(async () =>
-        jsonResponse(200, { meterNumber: "123456789", amountEGP: "350.00" })
+        jsonResponse(200, { meterId: "123456789", amountPiasters: 35000 })
     );
     const adapter = factory.getAdapter("ELECTROCO", { fetchImpl });
 
     await adapter.inquire({ meter_number: "123456789" });
 
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].url, "http://localhost:9101/bills/123456789");
+    assert.equal(calls[0].url, "http://localhost:9101/v2/bills/123456789");
 });
 
 test("unsupported biller codes are rejected with a clear error", () => {
@@ -201,7 +205,7 @@ test("Object.prototype property names are not mistaken for registrations", () =>
 
 test("a shorter timeoutMs override takes precedence over the configured timeout", async () => {
     const { factory } = loadModules({ ELECTROCO_TIMEOUT_MS: "10000" });
-    const { fetchImpl } = delayedFetch(80, { meterNumber: "123456789", amountEGP: "350.00" });
+    const { fetchImpl } = delayedFetch(80, { meterId: "123456789", amountPiasters: 35000 });
     const adapter = factory.getAdapter("ELECTROCO", { fetchImpl, timeoutMs: 10 });
 
     await assert.rejects(adapter.inquire({ meter_number: "123456789" }), BillerTimeoutError);

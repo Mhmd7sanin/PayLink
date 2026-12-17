@@ -27,12 +27,19 @@ function jsonResponse(status, body) {
 
 // Creates an adapter against the fake fetch with test defaults.
 function makeAdapter(fetchImpl, overrides = {}) {
-    return createElectroCoAdapter({ baseUrl: BASE_URL, timeoutMs: 10000, fetchImpl, ...overrides });
+    return createElectroCoAdapter({
+        baseUrl: BASE_URL,
+        apiKey: "test-key",
+        signingSecret: "test-secret",
+        timeoutMs: 10000,
+        fetchImpl,
+        ...overrides
+    });
 }
 
 test("inquire returns the bill amount as a Decimal for a known meter", async () => {
     const { fetchImpl, calls } = fakeFetch(async () =>
-        jsonResponse(200, { meterNumber: "123456789", amountEGP: "350.00" })
+        jsonResponse(200, { meterId: "123456789", amountPiasters: 35000 })
     );
     const adapter = makeAdapter(fetchImpl);
 
@@ -40,20 +47,20 @@ test("inquire returns the bill amount as a Decimal for a known meter", async () 
 
     assert.equal(formatEGP(result.billAmountEGP), "350.00");
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].url, `${BASE_URL}/bills/123456789`);
+    assert.equal(calls[0].url, `${BASE_URL}/v2/bills/123456789`);
     assert.equal(calls[0].options.method, "GET");
     assert.ok(calls[0].options.signal instanceof AbortSignal);
 });
 
 test("inquire URL-encodes the meter number in the path", async () => {
     const { fetchImpl, calls } = fakeFetch(async () =>
-        jsonResponse(200, { meterNumber: "12 34/56", amountEGP: "10.00" })
+        jsonResponse(200, { meterId: "12 34/56", amountPiasters: 1000 })
     );
     const adapter = makeAdapter(fetchImpl);
 
     await adapter.inquire({ meter_number: "12 34/56" });
 
-    assert.equal(calls[0].url, `${BASE_URL}/bills/12%2034%2F56`);
+    assert.equal(calls[0].url, `${BASE_URL}/v2/bills/12%2034%2F56`);
 });
 
 test("inquire throws BillerProtocolError with externalCode for an unknown meter", async () => {
@@ -70,7 +77,7 @@ test("inquire throws BillerProtocolError with externalCode for an unknown meter"
 });
 
 test("inquire throws BillerProtocolError when the response amount is missing", async () => {
-    const { fetchImpl } = fakeFetch(async () => jsonResponse(200, { meterNumber: "123456789" }));
+    const { fetchImpl } = fakeFetch(async () => jsonResponse(200, { meterId: "123456789" }));
     const adapter = makeAdapter(fetchImpl);
 
     await assert.rejects(adapter.inquire({ meter_number: "123456789" }), BillerProtocolError);
@@ -78,7 +85,7 @@ test("inquire throws BillerProtocolError when the response amount is missing", a
 
 test("inquire throws BillerProtocolError for an invalid monetary amount", async () => {
     const { fetchImpl } = fakeFetch(async () =>
-        jsonResponse(200, { meterNumber: "123456789", amountEGP: "350.005" })
+        jsonResponse(200, { meterId: "123456789", amountEGP: "350.005" })
     );
     const adapter = makeAdapter(fetchImpl);
 
@@ -107,14 +114,14 @@ test("inquire rejects a missing meter number without making an HTTP request", as
     assert.equal(calls.length, 0);
 });
 
-test("pay maps PAID to SUCCEEDED and preserves the biller reference", async () => {
+test("pay maps SETTLED to SUCCEEDED and preserves the biller reference", async () => {
     const { fetchImpl, calls } = fakeFetch(async () =>
         jsonResponse(200, {
-            paymentReference: "PAY-20261215-000001",
-            meterNumber: "123456789",
-            amountEGP: "350.00",
-            status: "PAID",
-            billerReference: "EC-000001"
+            payRef: "PAY-20261215-000001",
+            meterId: "123456789",
+            amountPiasters: 35000,
+            state: "SETTLED",
+            txRef: "EC-000001"
         })
     );
     const adapter = makeAdapter(fetchImpl);
@@ -127,23 +134,23 @@ test("pay maps PAID to SUCCEEDED and preserves the biller reference", async () =
 
     assert.deepEqual(result, { outcome: "SUCCEEDED", billerReference: "EC-000001" });
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].url, `${BASE_URL}/payments`);
+    assert.equal(calls[0].url, `${BASE_URL}/v2/payments`);
     assert.equal(calls[0].options.method, "POST");
     assert.deepEqual(JSON.parse(calls[0].options.body), {
-        paymentReference: "PAY-20261215-000001",
-        meterNumber: "123456789",
-        amountEGP: "350.00"
+        payRef: "PAY-20261215-000001",
+        meterId: "123456789",
+        amountPiasters: 35000
     });
 });
 
 test("pay accepts a Decimal amount and sends it as an EGP string", async () => {
     const { fetchImpl, calls } = fakeFetch(async () =>
         jsonResponse(200, {
-            paymentReference: "PAY-20261215-000002",
-            meterNumber: "123456789",
-            amountEGP: "350.00",
-            status: "PAID",
-            billerReference: "EC-000002"
+            payRef: "PAY-20261215-000002",
+            meterId: "123456789",
+            amountPiasters: 35000,
+            state: "SETTLED",
+            txRef: "EC-000002"
         })
     );
     const adapter = makeAdapter(fetchImpl);
@@ -154,16 +161,16 @@ test("pay accepts a Decimal amount and sends it as an EGP string", async () => {
         input: { meter_number: "123456789" }
     });
 
-    assert.equal(JSON.parse(calls[0].options.body).amountEGP, "350.00");
+    assert.equal(JSON.parse(calls[0].options.body).amountPiasters, 35000);
 });
 
 test("pay maps an explicit REFUSED response to REFUSED with its reason", async () => {
     const { fetchImpl } = fakeFetch(async () =>
         jsonResponse(200, {
-            paymentReference: "PAY-20261215-000003",
-            meterNumber: "123456789",
-            amountEGP: "100.00",
-            status: "REFUSED",
+            payRef: "PAY-20261215-000003",
+            meterId: "123456789",
+            amountPiasters: 10000,
+            state: "REJECTED",
             reason: "AMOUNT_MISMATCH"
         })
     );
@@ -259,14 +266,14 @@ test("pay throws BillerTimeoutError when the request times out", async () => {
     );
 });
 
-test("queryStatus maps PAID to SUCCEEDED", async () => {
+test("queryStatus maps SETTLED to SUCCEEDED", async () => {
     const { fetchImpl, calls } = fakeFetch(async () =>
         jsonResponse(200, {
-            paymentReference: "PAY-20261215-000001",
-            meterNumber: "123456789",
-            amountEGP: "350.00",
-            status: "PAID",
-            billerReference: "EC-000001"
+            payRef: "PAY-20261215-000001",
+            meterId: "123456789",
+            amountPiasters: 35000,
+            state: "SETTLED",
+            txRef: "EC-000001"
         })
     );
     const adapter = makeAdapter(fetchImpl);
@@ -274,17 +281,17 @@ test("queryStatus maps PAID to SUCCEEDED", async () => {
     const result = await adapter.queryStatus({ paymentReference: "PAY-20261215-000001" });
 
     assert.deepEqual(result, { outcome: "SUCCEEDED", billerReference: "EC-000001" });
-    assert.equal(calls[0].url, `${BASE_URL}/payments/PAY-20261215-000001`);
+    assert.equal(calls[0].url, `${BASE_URL}/v2/payments/PAY-20261215-000001`);
     assert.equal(calls[0].options.method, "GET");
 });
 
 test("queryStatus maps an explicit REFUSED to REFUSED with its reason", async () => {
     const { fetchImpl } = fakeFetch(async () =>
         jsonResponse(200, {
-            paymentReference: "PAY-20261215-000003",
-            meterNumber: "123456789",
-            amountEGP: "100.00",
-            status: "REFUSED",
+            payRef: "PAY-20261215-000003",
+            meterId: "123456789",
+            amountPiasters: 10000,
+            state: "REJECTED",
             reason: "AMOUNT_MISMATCH"
         })
     );
@@ -321,7 +328,7 @@ test("queryStatus throws BillerTimeoutError on a 202 PROCESSING response", async
 
 test("inquire throws BillerProtocolError when ElectroCo returns a negative amount", async () => {
     const { fetchImpl } = fakeFetch(async () =>
-        jsonResponse(200, { meterNumber: "123456789", amountEGP: "-5.00" })
+        jsonResponse(200, { meterId: "123456789", amountPiasters: -500 })
     );
     const adapter = makeAdapter(fetchImpl);
 
@@ -331,11 +338,11 @@ test("inquire throws BillerProtocolError when ElectroCo returns a negative amoun
 test("pay rejects a negative amount before making an HTTP request", async () => {
     const { fetchImpl, calls } = fakeFetch(async () =>
         jsonResponse(200, {
-            paymentReference: "PAY-20261215-000008",
-            meterNumber: "123456789",
-            amountEGP: "350.00",
-            status: "PAID",
-            billerReference: "EC-000008"
+            payRef: "PAY-20261215-000008",
+            meterId: "123456789",
+            amountPiasters: 35000,
+            state: "SETTLED",
+            txRef: "EC-000008"
         })
     );
     const adapter = makeAdapter(fetchImpl);
@@ -354,11 +361,11 @@ test("pay rejects a negative amount before making an HTTP request", async () => 
 test("pay does not reject a zero amount at the adapter level", async () => {
     const { fetchImpl, calls } = fakeFetch(async () =>
         jsonResponse(200, {
-            paymentReference: "PAY-20261215-000009",
-            meterNumber: "123456789",
-            amountEGP: "0.00",
-            status: "PAID",
-            billerReference: "EC-000009"
+            payRef: "PAY-20261215-000009",
+            meterId: "123456789",
+            amountPiasters: 0,
+            state: "SETTLED",
+            txRef: "EC-000009"
         })
     );
     const adapter = makeAdapter(fetchImpl);
@@ -371,12 +378,12 @@ test("pay does not reject a zero amount at the adapter level", async () => {
 
     assert.deepEqual(result, { outcome: "SUCCEEDED", billerReference: "EC-000009" });
     assert.equal(calls.length, 1);
-    assert.equal(JSON.parse(calls[0].options.body).amountEGP, "0.00");
+    assert.equal(JSON.parse(calls[0].options.body).amountPiasters, 0);
 });
 
 test("queryStatus throws BillerProtocolError for an unknown status value", async () => {
     const { fetchImpl } = fakeFetch(async () =>
-        jsonResponse(200, { status: "MAYBE", amountEGP: "350.00" })
+        jsonResponse(200, { state: "MAYBE", amountPiasters: 35000 })
     );
     const adapter = makeAdapter(fetchImpl);
 
@@ -386,9 +393,9 @@ test("queryStatus throws BillerProtocolError for an unknown status value", async
     );
 });
 
-test("queryStatus throws BillerProtocolError when a PAID response has no biller reference", async () => {
+test("queryStatus throws BillerProtocolError when a SETTLED response has no txRef", async () => {
     const { fetchImpl } = fakeFetch(async () =>
-        jsonResponse(200, { status: "PAID", amountEGP: "350.00" })
+        jsonResponse(200, { state: "SETTLED", amountPiasters: 35000 })
     );
     const adapter = makeAdapter(fetchImpl);
 
@@ -403,10 +410,10 @@ test("adapter uses the global fetch when fetchImpl is not injected", async () =>
     const calls = [];
     globalThis.fetch = async (url, options) => {
         calls.push({ url, options });
-        return jsonResponse(200, { meterNumber: "123456789", amountEGP: "350.00" });
+        return jsonResponse(200, { meterId: "123456789", amountPiasters: 35000 });
     };
     try {
-        const adapter = createElectroCoAdapter({ baseUrl: BASE_URL, timeoutMs: 10000 });
+        const adapter = createElectroCoAdapter({ baseUrl: BASE_URL, apiKey: "test-key", signingSecret: "test-secret", timeoutMs: 10000 });
         const result = await adapter.inquire({ meter_number: "123456789" });
         assert.equal(formatEGP(result.billAmountEGP), "350.00");
         assert.equal(calls.length, 1);
