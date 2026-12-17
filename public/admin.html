@@ -1,11 +1,21 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-type="software" data-motion>
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="PayLink Admin Console: customers, payment investigations, notifications, reconciliation and system status.">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <meta name="theme-color" content="#0a1626">
+  <meta property="og:title" content="PayLink — Admin Console">
+  <meta property="og:description" content="Customers, investigations, notifications and reconciliation.">
+  <meta property="og:type" content="website">
   <title>PayLink — Admin Console</title>
   <link rel="icon" href="/assets/img/favicon.svg">
-  <script>try{var t=localStorage.getItem("paylink_theme");document.documentElement.dataset.theme=t==="dark"?"dark":"light";}catch(e){document.documentElement.dataset.theme="light";}</script>
+  <script>try{var t=localStorage.getItem("paylink_theme");document.documentElement.dataset.theme=(t==="dark"||(!t&&matchMedia("(prefers-color-scheme: dark)").matches))?"dark":"light";}catch(e){document.documentElement.dataset.theme="light";}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/css/base.css">
   <link rel="stylesheet" href="/assets/css/layout.css">
   <link rel="stylesheet" href="/assets/css/components.css">
@@ -14,71 +24,107 @@
 <body>
   <div id="siteHeader"></div>
 
-  <main class="page">
-    <section class="card">
+  <main class="page" id="top">
+    <section class="card admin-shell">
       <div class="section-head">
         <div>
           <h2>Admin Console</h2>
-          <p class="muted">Support &amp; admin only. Read-only observability plus contracted business controls.</p>
+          <p class="muted">Support &amp; admin only. Pick an account type, open an account, then inspect its payments end to end.</p>
         </div>
-        <button type="button" id="refreshAdmin" class="secondary">Refresh status</button>
+        <button type="button" id="refreshAdmin" class="secondary">Refresh</button>
       </div>
       <p class="form-error" id="adminError" role="alert"></p>
 
-      <div id="adminContent" class="admin-grid">
-        <div>
-          <h3>System status</h3>
-          <div id="systemStatus"><p class="muted">Not loaded.</p></div>
-        </div>
+      <div id="adminContent" class="console">
+        <nav class="console-rail" aria-label="Console sections">
+          <p class="rail-title">Accounts</p>
+          <a class="rail-item" data-section="customers" href="#customers">Customers <span class="rail-count" data-count-for="CUSTOMER">…</span></a>
+          <a class="rail-item" data-section="agents" href="#agents">Agents <span class="rail-count" data-count-for="AGENT">…</span></a>
+          <a class="rail-item" data-section="support" href="#support">Support <span class="rail-count" data-count-for="SUPPORT_EMPLOYEE">…</span></a>
+          <a class="rail-item" data-section="admins" href="#admins">Admins <span class="rail-count" data-count-for="ADMIN">…</span></a>
+          <p class="rail-title">Operations</p>
+          <a class="rail-item" data-section="investigation" href="#investigation">Payment investigation</a>
+          <a class="rail-item" data-section="notifications" href="#notifications">Notifications</a>
+          <a class="rail-item" data-section="reconciliation" href="#reconciliation">Reconciliation</a>
+          <a class="rail-item" data-section="system" href="#system">System status</a>
+        </nav>
 
-        <div class="grid two">
-          <form id="adminWalletForm" class="panel">
-            <h3>Wallet lookup</h3>
-            <label>Account ID<input id="adminAccountId" placeholder="UUID"></label>
-            <button class="primary" type="submit">Show ledger</button>
-            <div id="adminWalletResult"></div>
-          </form>
-          <form id="adminPaymentForm" class="panel">
-            <h3>Payment investigation</h3>
-            <label>Payment reference<input id="adminPaymentRef" placeholder="PAY-…"></label>
-            <button class="primary" type="submit">Trace + audit</button>
-            <div id="adminPaymentResult"></div>
-          </form>
-        </div>
-
-        <div>
-          <h3>Notifications</h3>
-          <div class="search-row">
-            <select id="notificationStatusFilter" aria-label="Notification status filter">
-              <option value="">All statuses</option>
-              <option value="PENDING">Pending</option>
-              <option value="SENT">Sent</option>
-              <option value="FAILED">Failed</option>
-              <option value="UNDELIVERED">Undelivered</option>
-            </select>
-            <button type="button" id="loadNotifications" class="secondary">Load notifications</button>
-          </div>
-          <div id="notificationsList" class="list"><p class="muted">Not loaded.</p></div>
-        </div>
-
-        <div>
-          <h3>Reconciliation</h3>
-          <div class="search-row">
-            <button type="button" id="loadBatches" class="secondary">Load batches</button>
-            <button type="button" id="loadDailySummary" class="secondary">Daily summary today</button>
-          </div>
-          <div id="batchesList" class="list"><p class="muted">Not loaded.</p></div>
-          <div id="reconReport"></div>
-          <form id="settlementForm" class="panel">
-            <h4>Submit settlement (JSON entries)</h4>
-            <div class="grid two">
-              <label>Biller ID<input id="settlementBillerId"></label>
-              <label>Settlement date<input id="settlementDate" type="date"></label>
+        <div class="console-panel">
+          <!-- Accounts: a table per account type, then the full account panel. -->
+          <section class="console-view" data-view="accounts" aria-labelledby="accountsTitle">
+            <div id="accountsListView">
+              <div class="panel-head">
+                <div>
+                  <h3 id="accountsTitle">Customers</h3>
+                  <p class="muted" id="accountsSubtitle">All customer accounts, newest first.</p>
+                </div>
+                <div class="panel-tools">
+                  <input id="accountSearch" type="search" placeholder="Search name, phone or ID" aria-label="Search accounts">
+                  <button type="button" id="loadCustomers" class="secondary">Refresh list</button>
+                </div>
+              </div>
+              <div id="accountsTableWrap" class="table-wrap" aria-live="polite">
+                <p class="muted">Loading accounts…</p>
+              </div>
             </div>
-            <label>Entries JSON<textarea id="settlementEntries" rows="4">[{"billerReference":"DEMO-REF-1","amountEGP":"350.00","paymentResult":"PAID"}]</textarea></label>
-            <button class="primary" type="submit">Submit &amp; compare</button>
-            <p class="form-error" id="settlementError" role="alert"></p>
-          </form>
+
+            <div id="accountDetail" hidden>
+              <a class="back-link" href="#customers" id="accountBack">← Back to list</a>
+              <div id="accountDetailBody"></div>
+              <div id="paymentDossier"></div>
+            </div>
+          </section>
+
+          <!-- Operations views keep their IDs; only the active one is shown. -->
+          <section class="console-view" data-view="investigation" hidden>
+            <h3>Payment investigation</h3>
+            <p class="muted">Trace one payment by reference: state timeline, audit trail and notifications.</p>
+            <div class="search-row">
+              <input id="adminPaymentRef" placeholder="Payment reference, e.g. PAY-…" aria-label="Payment reference">
+              <button type="button" id="adminPaymentButton" class="primary">Trace payment</button>
+            </div>
+            <div id="adminPaymentResult"><p class="muted">Enter a reference above.</p></div>
+          </section>
+
+          <section class="console-view" data-view="notifications" hidden>
+            <h3>Notifications</h3>
+            <div class="search-row">
+              <select id="notificationStatusFilter" aria-label="Notification status filter">
+                <option value="">All statuses</option>
+                <option value="PENDING">Pending</option>
+                <option value="SENT">Sent</option>
+                <option value="FAILED">Failed</option>
+                <option value="UNDELIVERED">Undelivered</option>
+              </select>
+              <button type="button" id="loadNotifications" class="secondary">Load notifications</button>
+            </div>
+            <div id="notificationsList" class="list"><p class="muted">Not loaded.</p></div>
+          </section>
+
+          <section class="console-view" data-view="reconciliation" hidden>
+            <h3>Reconciliation</h3>
+            <div class="search-row">
+              <button type="button" id="loadBatches" class="secondary">Load batches</button>
+              <button type="button" id="loadDailySummary" class="secondary">Daily summary today</button>
+            </div>
+            <div id="batchesList" class="list"><p class="muted">Not loaded.</p></div>
+            <div id="reconReport"></div>
+            <form id="settlementForm" class="panel">
+              <h4>Submit settlement (JSON entries)</h4>
+              <div class="grid two">
+                <label>Biller ID<input id="settlementBillerId"></label>
+                <label>Settlement date<input id="settlementDate" type="date"></label>
+              </div>
+              <label>Entries JSON<textarea id="settlementEntries" rows="4">[{"billerReference":"DEMO-REF-1","amountEGP":"350.00","paymentResult":"PAID"}]</textarea></label>
+              <button class="primary" type="submit">Submit &amp; compare</button>
+              <p class="form-error" id="settlementError" role="alert"></p>
+            </form>
+          </section>
+
+          <section class="console-view" data-view="system" hidden>
+            <h3>System status</h3>
+            <div id="systemStatus"><p class="muted">Not loaded.</p></div>
+          </section>
         </div>
       </div>
     </section>

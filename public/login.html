@@ -1,11 +1,21 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-type="software" data-motion>
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Log in to PayLink to top up your wallet and pay electricity, water and mobile bills.">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <meta name="theme-color" content="#0a1626">
+  <meta property="og:title" content="PayLink — Log in">
+  <meta property="og:description" content="Log in to PayLink to top up your wallet and pay bills.">
+  <meta property="og:type" content="website">
   <title>PayLink — Log in</title>
   <link rel="icon" href="/assets/img/favicon.svg">
-  <script>try{var t=localStorage.getItem("paylink_theme");document.documentElement.dataset.theme=t==="dark"?"dark":"light";}catch(e){document.documentElement.dataset.theme="light";}</script>
+  <script>try{var t=localStorage.getItem("paylink_theme");document.documentElement.dataset.theme=(t==="dark"||(!t&&matchMedia("(prefers-color-scheme: dark)").matches))?"dark":"light";}catch(e){document.documentElement.dataset.theme="light";}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/css/base.css">
   <link rel="stylesheet" href="/assets/css/layout.css">
   <link rel="stylesheet" href="/assets/css/components.css">
@@ -14,7 +24,7 @@
 <body>
   <div id="siteHeader"></div>
 
-  <main class="page">
+  <main class="page" id="top">
     <section class="card auth-shell">
       <aside class="auth-brand-panel">
         <img src="/assets/img/logo.svg" alt="PayLink logo">
@@ -32,7 +42,7 @@
         <form id="loginForm">
           <label>Phone number<input id="loginPhone" required autocomplete="username" placeholder="0100…"></label>
           <label>Password<input id="loginPassword" type="password" required autocomplete="current-password"></label>
-          <button class="primary" type="submit" style="width:100%">Log in</button>
+          <button class="primary btn-block" type="submit">Log in</button>
           <p class="form-error" id="loginError" role="alert"></p>
         </form>
         <p class="auth-switch">New to PayLink? <a href="/register.html">Create an account</a></p>

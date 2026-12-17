@@ -1,11 +1,21 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-type="software" data-motion>
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="PayLink: pay electricity, water and mobile bills from one wallet — exact fees first, money held until the biller confirms.">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <meta name="theme-color" content="#0a1626">
+  <meta property="og:title" content="PayLink — Pay bills from your wallet">
+  <meta property="og:description" content="Pay electricity, water and mobile bills from one wallet. Exact fee first, held until the biller confirms.">
+  <meta property="og:type" content="website">
   <title>PayLink — Pay bills from your wallet</title>
   <link rel="icon" href="/assets/img/favicon.svg">
-  <script>try{var t=localStorage.getItem("paylink_theme");document.documentElement.dataset.theme=t==="dark"?"dark":"light";}catch(e){document.documentElement.dataset.theme="light";}</script>
+  <script>try{var t=localStorage.getItem("paylink_theme");document.documentElement.dataset.theme=(t==="dark"||(!t&&matchMedia("(prefers-color-scheme: dark)").matches))?"dark":"light";}catch(e){document.documentElement.dataset.theme="light";}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/css/base.css">
   <link rel="stylesheet" href="/assets/css/layout.css">
   <link rel="stylesheet" href="/assets/css/components.css">
@@ -14,7 +24,7 @@
 <body>
   <div id="siteHeader"></div>
 
-  <main class="page">
+  <main class="page" id="top">
     <section class="card home-hero">
       <div>
         <img class="home-logo" src="/assets/img/logo.svg" alt="PayLink logo">
@@ -28,7 +38,9 @@
         </div>
       </div>
 
-      <div class="preview-card" aria-label="Example payment preview">
+      <div class="preview-card app-frame" aria-label="Example payment preview">
+        <div class="app-frame-bar" aria-hidden="true"><span class="app-frame-dot"></span><span class="app-frame-dot"></span><span class="app-frame-dot"></span><span class="app-frame-title">PayLink wallet</span></div>
+        <div class="app-frame-body">
         <div class="preview-head">
           <strong>Example payment</strong>
           <span class="status-chip ok">Completed</span>
@@ -44,12 +56,13 @@
           <div class="mini-step done"><span class="mini-dot">✓</span><span>Biller confirmed</span><small>1.2s</small></div>
           <div class="mini-step current"><span class="mini-dot">3</span><span>Receipt sent</span><small>now</small></div>
         </div>
+        </div>
       </div>
     </section>
 
     <section class="card">
       <h2>How PayLink works</h2>
-      <div class="feature-grid" style="margin-top:16px">
+      <div class="feature-grid">
         <article class="feature-card">
           <h3>1 · Top up once</h3>
           <p>Top up by card, or hand cash to an agent. Your balance comes from your ledger, entry by entry.</p>
@@ -69,7 +82,7 @@
       <h2>Supported billers</h2>
       <p class="muted">New billers plug in as adapters without changing wallet, fees, or fraud logic.</p>
       <div id="homeBillers" class="chip-row"><span class="muted">Loading billers…</span></div>
-      <div class="stats-strip" style="margin-top:20px">
+      <div class="stats-strip">
         <div class="stat"><strong>3</strong><span>Billers connected</span></div>
         <div class="stat"><strong>2.50 EGP</strong><span>Electricity &amp; water fee</span></div>
         <div class="stat"><strong>0</strong><span>Double charges</span></div>
@@ -79,17 +92,17 @@
 
     <section class="feature-grid">
       <article class="feature-card">
-        <div class="feature-icon">₤</div>
+        <div class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v2"/><path d="M3 7v10a2 2 0 0 0 2 2h16a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2z"/><circle cx="16.5" cy="14" r="1.1" fill="currentColor" stroke="none"/></svg></div>
         <h3>Money you can trace</h3>
         <p>Top-ups, holds and refunds are ledger entries. Available and held balances always come from those entries.</p>
       </article>
       <article class="feature-card">
-        <div class="feature-icon">✓</div>
+        <div class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 2.6V11c0 4.4-2.9 7.6-7 9.2C7.9 18.6 5 15.4 5 11V5.6L12 3z"/><path d="M9 11.5l2.2 2.2L15.5 9.5"/></svg></div>
         <h3>Limits checked first</h3>
         <p>Daily limits, rapid-payment blocks and blocked accounts are checked before money is held — and you get the reason.</p>
       </article>
       <article class="feature-card">
-        <div class="feature-icon">!</div>
+        <div class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M16.2 16.2L21 21"/></svg></div>
         <h3>Support can trace it</h3>
         <p>Give support a payment reference and they can see each status, notification attempt and reconciliation difference.</p>
       </article>

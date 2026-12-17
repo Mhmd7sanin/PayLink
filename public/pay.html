@@ -1,11 +1,21 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-type="software" data-motion>
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Pay a bill from your PayLink wallet: check the amount and fee, confirm, and follow every status.">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <meta name="theme-color" content="#0a1626">
+  <meta property="og:title" content="PayLink — Pay a Bill">
+  <meta property="og:description" content="Check the amount and fee, then pay from your wallet.">
+  <meta property="og:type" content="website">
   <title>PayLink — Pay a Bill</title>
   <link rel="icon" href="/assets/img/favicon.svg">
-  <script>try{var t=localStorage.getItem("paylink_theme");document.documentElement.dataset.theme=t==="dark"?"dark":"light";}catch(e){document.documentElement.dataset.theme="light";}</script>
+  <script>try{var t=localStorage.getItem("paylink_theme");document.documentElement.dataset.theme=(t==="dark"||(!t&&matchMedia("(prefers-color-scheme: dark)").matches))?"dark":"light";}catch(e){document.documentElement.dataset.theme="light";}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/css/base.css">
   <link rel="stylesheet" href="/assets/css/layout.css">
   <link rel="stylesheet" href="/assets/css/components.css">
@@ -14,10 +24,18 @@
 <body>
   <div id="siteHeader"></div>
 
-  <main class="page">
+  <main class="page" id="top">
     <section class="card">
       <h2>Pay a bill</h2>
-      <p class="muted">First run an inquiry to see the amount, fee and total — then confirm. Sending the same payment twice never charges twice.</p>
+      <p class="muted">Pick a biller, enter the meter or phone number, check the amount and fee — then confirm. Retrying a payment never charges twice.</p>
+
+      <ol class="stepper" id="payStepper" aria-label="Payment steps">
+        <li class="step active" data-step="choose"><span>1</span>Choose biller</li>
+        <li class="step" data-step="check"><span>2</span>Check amount</li>
+        <li class="step" data-step="confirm"><span>3</span>Confirm</li>
+        <li class="step" data-step="done"><span>4</span>Done</li>
+      </ol>
+
       <div id="billersList" class="chip-row"><span class="muted">Loading billers…</span></div>
 
       <div id="agentCustomerPanel" class="panel" hidden>
@@ -27,15 +45,13 @@
       </div>
 
       <form id="inquiryForm" class="panel">
-        <h3>Bill inquiry</h3>
+        <h3 id="inquiryTitle">Choose a biller above</h3>
+        <p class="muted" id="inquiryHint">Pick ElectroCo, AquaCo or TopUpNet to see the fields it needs.</p>
+        <div id="dynamicFields" class="grid two"></div>
         <div class="grid two">
-          <label>Service ID<input id="serviceId" required value="20000000-0000-4000-8000-000000000001"></label>
-          <label>Amount (EGP, if the biller asks)<input id="inquiryAmount" inputmode="decimal" placeholder="350.00"></label>
-          <label>Meter number<input id="inputMeter" placeholder="For electricity / water"></label>
-          <label>Phone number<input id="inputPhone" placeholder="For mobile top-up"></label>
-          <label>Account number<input id="inputAccount" placeholder="For internet accounts"></label>
+          <label id="amountField" hidden>Amount (EGP)<input id="inquiryAmount" inputmode="decimal" placeholder="100.00"></label>
         </div>
-        <button class="primary" type="submit">Check amount &amp; fee</button>
+        <button class="primary" type="submit" id="inquiryButton" disabled>Check amount &amp; fee <span class="btn-arrow" aria-hidden="true">→</span></button>
         <p class="form-error" id="inquiryError" role="alert"></p>
       </form>
 
@@ -47,10 +63,15 @@
           <div class="quote-total"><dt>Total from wallet</dt><dd id="quoteTotal">—</dd></div>
         </dl>
         <div class="row-actions">
-          <button type="button" id="payButton" class="primary">Pay from wallet</button>
+          <button type="button" id="payButton" class="primary">Pay from wallet <span class="btn-arrow" aria-hidden="true">→</span></button>
           <button type="button" id="newPaymentButton" class="secondary">New payment attempt</button>
         </div>
         <p class="muted">A new attempt generates a new idempotency key. Retrying this payment reuses the same key.</p>
+      </div>
+
+      <div id="paymentTimelineWrap" hidden>
+        <h3>Payment progress</h3>
+        <div id="paymentTimeline"></div>
       </div>
       <div id="paymentResult" class="result hidden" role="status"></div>
     </section>

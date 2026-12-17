@@ -1,9 +1,51 @@
 import { apiRequest } from "../api.js";
-import { $, escapeHtml, setError, statusChip } from "../ui.js";
+import { $, escapeHtml, setError, statusChip, loadPaymentTrace } from "../ui.js";
 import { initHeader } from "../header.js";
 import { getAccount } from "../session.js";
 
-const state = { inquiry: null, idempotencyKey: null, pollTimer: null };
+const state = {
+    servicesById: new Map(),
+    selectedServiceId: null,
+    inquiry: null,
+    idempotencyKey: null,
+    pollTimer: null
+};
+
+// One-click demo values per biller + field key (mock fixtures), shown as
+// quick-fill chips. ElectroCo/AquaCo meters differ, so they are keyed by
+// biller code — never shared across billers.
+const DEMO_VALUES = {
+    ELECTROCO: {
+        meter_number: [
+            { value: "123456789", label: "123456789 · 350.00 EGP" },
+            { value: "987654321", label: "987654321 · 125.50 EGP" },
+            { value: "555000111", label: "555000111 · 75.25 EGP" }
+        ]
+    },
+    AQUACO: {
+        meter_number: [
+            { value: "M-1001", label: "M-1001 · 350.00 EGP" },
+            { value: "M-2002", label: "M-2002 · 125.75 EGP" },
+            { value: "M-FLOAT", label: "M-FLOAT · 0.30 EGP" }
+        ]
+    },
+    TOPUPNET: {
+        phone_number: [{ value: "01000000001", label: "01000000001" }]
+    }
+};
+
+// Step tracker (choose -> check -> confirm -> done): everything before the
+// active step is done, the active one is highlighted, later ones rest.
+const STEP_ORDER = ["choose", "check", "confirm", "done"];
+
+function setStep(step) {
+  const activeIndex = STEP_ORDER.indexOf(step);
+  document.querySelectorAll("#payStepper .step").forEach((el) => {
+    const index = STEP_ORDER.indexOf(el.dataset.step);
+    el.classList.toggle("done", index < activeIndex);
+    el.classList.toggle("active", index === activeIndex);
+  });
+}
 
 function newIdempotencyKey() {
     state.idempotencyKey =
@@ -13,26 +55,109 @@ function newIdempotencyKey() {
     return state.idempotencyKey;
 }
 
+// Loads billers with their services and renders clickable biller cards.
 async function loadBillers() {
     const box = $("billersList");
     try {
         const billers = await apiRequest("/billers");
-        box.innerHTML = billers.length
-            ? billers.map((b) => `<span class="chip"><b>${escapeHtml(b.billerCode)}</b> ${escapeHtml(b.name)}</span>`).join("")
-            : `<span class="muted">No active billers yet.</span>`;
+        if (!billers.length) {
+            box.innerHTML = `<span class="muted">No active billers yet.</span>`;
+            return;
+        }
+
+        const withServices = await Promise.all(
+            billers.map(async (biller) => {
+                try {
+                    const services = await apiRequest(`/billers/${biller.billerId}/services`);
+                    return { ...biller, services };
+                } catch {
+                    return { ...biller, services: [] };
+                }
+            })
+        );
+
+        for (const biller of withServices) {
+            for (const service of biller.services || []) {
+                state.servicesById.set(service.serviceId, { ...service, billerCode: biller.billerCode, billerName: biller.name });
+            }
+        }
+
+        box.classList.remove("chip-row");
+        box.classList.add("biller-grid");
+        box.innerHTML = withServices
+            .flatMap((biller) =>
+                (biller.services || []).map(
+                    (service) => `
+                    <button type="button" class="biller-card" data-service-id="${escapeHtml(service.serviceId)}">
+                      <strong>${escapeHtml(biller.name)}</strong>
+                      <span>${escapeHtml(service.name)}</span>
+                      <small>${escapeHtml(biller.billerCode)} · ${(service.inputFields || []).map((f) => escapeHtml(f.fieldName)).join(", ") || "no fields"}</small>
+                    </button>`
+                )
+            )
+            .join("") || `<span class="muted">No services available.</span>`;
+
+        box.querySelectorAll("[data-service-id]").forEach((card) => {
+            card.addEventListener("click", () => selectService(card.dataset.serviceId));
+        });
     } catch (error) {
-        box.innerHTML = `<span class="muted">Billers unavailable (${escapeHtml(error.message)}). You can still paste a known Service ID below.</span>`;
+        box.innerHTML = `<span class="muted">Billers unavailable (${escapeHtml(error.message)}).</span>`;
     }
 }
 
+// Selects a service: highlights its card and renders its required fields.
+function selectService(serviceId) {
+    state.selectedServiceId = serviceId;
+    state.inquiry = null;
+    $("quotePanel").classList.add("hidden");
+    hidePaymentResult();
+    $("paymentTimelineWrap").hidden = true;
+
+    document.querySelectorAll(".biller-card").forEach((card) => {
+        card.classList.toggle("selected", card.dataset.serviceId === serviceId);
+    });
+
+    const service = state.servicesById.get(serviceId);
+    if (!service) return;
+
+    $("inquiryTitle").textContent = `${service.billerName} — ${service.name}`;
+    $("inquiryHint").textContent = "Enter the details below, or tap a demo value. Then check the amount and fee.";
+    $("inquiryButton").disabled = false;
+    setStep("check");
+
+    const isTopUp = service.category === "MOBILE_TOP_UP";
+    $("amountField").hidden = !isTopUp;
+
+    const fieldsBox = $("dynamicFields");
+    fieldsBox.innerHTML = (service.inputFields || [])
+        .map((field) => {
+            const demos = (DEMO_VALUES[service.billerCode] || {})[field.fieldKey] || [];
+            const chips = demos
+                .map((demo) => `<button type="button" class="demo-chip secondary" data-field="${escapeHtml(field.fieldKey)}" data-value="${escapeHtml(demo.value)}">${escapeHtml(demo.label)}</button>`)
+                .join("");
+            return `
+                <label>${escapeHtml(field.fieldName)}${field.isRequired ? " *" : ""}
+                  <input data-field-key="${escapeHtml(field.fieldKey)}" placeholder="${escapeHtml(field.fieldName)}">
+                </label>
+                ${chips ? `<div class="demo-chips" aria-label="Demo values">${chips}</div>` : ""}`;
+        })
+        .join("");
+
+    fieldsBox.querySelectorAll(".demo-chip").forEach((chip) => {
+        chip.addEventListener("click", () => {
+            const input = fieldsBox.querySelector(`[data-field-key="${chip.dataset.field}"]`);
+            if (input) input.value = chip.dataset.value;
+        });
+    });
+}
+
+// Collects the currently rendered dynamic inquiry inputs by field key.
 function collectInquiryInput() {
     const input = {};
-    const meter = $("inputMeter").value.trim();
-    const phone = $("inputPhone").value.trim();
-    const account = $("inputAccount").value.trim();
-    if (meter) input.meter_number = meter;
-    if (phone) input.phone_number = phone;
-    if (account) input.account_number = account;
+    document.querySelectorAll("[data-field-key]").forEach((el) => {
+        const value = el.value.trim();
+        if (value) input[el.dataset.fieldKey] = value;
+    });
     return input;
 }
 
@@ -48,9 +173,20 @@ function showPaymentResult(payment) {
     box.innerHTML = `
         <strong>Payment ${escapeHtml(payment.paymentReference || "")}</strong> ${statusChip(payment.status)}<br>
         Bill ${escapeHtml(payment.billAmountEGP)} EGP · Fee ${escapeHtml(payment.serviceFeeEGP)} EGP · Total ${escapeHtml(payment.totalAmountEGP)} EGP
-        ${payment.failureReason ? `<br>Reason: ${escapeHtml(payment.failureReason)}` : ""}
+        ${payment.failureReason && status !== "COMPLETED" && status !== "UNKNOWN" ? `<br>Reason: ${escapeHtml(payment.failureReason)}` : ""}
         ${status === "UNKNOWN" ? `<br>Your payment is being processed. Money stays held while we confirm with the biller.` : ""}`;
     box.classList.remove("hidden");
+}
+
+// Loads and renders the live status timeline for a payment reference.
+async function showTimeline(paymentReference) {
+    $("paymentTimelineWrap").hidden = false;
+    $("paymentTimeline").innerHTML = `<p class="muted">Loading status timeline…</p>`;
+    try {
+        await loadPaymentTrace(apiRequest, paymentReference, $("paymentTimeline"));
+    } catch (error) {
+        $("paymentTimeline").innerHTML = `<p class="form-error">${escapeHtml(error.message)}</p>`;
+    }
 }
 
 function stopPolling() {
@@ -60,6 +196,8 @@ function stopPolling() {
     }
 }
 
+// Polls while the payment is non-final; each tick re-renders the timeline
+// (completed steps turn green, the current step pulses).
 function startPolling(paymentReference) {
     stopPolling();
     let tries = 0;
@@ -68,6 +206,7 @@ function startPolling(paymentReference) {
         try {
             const payment = await apiRequest(`/payments/${encodeURIComponent(paymentReference)}`);
             showPaymentResult(payment);
+            await showTimeline(paymentReference);
             if (!["UNKNOWN", "INITIATED", "FUNDS_HELD", "SENT_TO_BILLER"].includes(String(payment.status).toUpperCase()) || tries >= 20) {
                 stopPolling();
             }
@@ -81,7 +220,11 @@ async function handleInquiry(event) {
     event.preventDefault();
     setError($("inquiryError"), "");
     try {
-        const amountEGP = $("inquiryAmount").value.trim();
+        if (!state.selectedServiceId) {
+            setError($("inquiryError"), "Choose a biller first.");
+            return;
+        }
+
         const account = getAccount();
         const customerAccountId =
             account?.role === "AGENT" ? $("payCustomerAccountId").value.trim() : null;
@@ -91,10 +234,11 @@ async function handleInquiry(event) {
             return;
         }
 
+        const amountEGP = $("inquiryAmount").value.trim();
         const result = await apiRequest("/inquiries", {
             method: "POST",
             body: {
-                serviceId: $("serviceId").value.trim(),
+                serviceId: state.selectedServiceId,
                 ...(amountEGP ? { amountEGP } : {}),
                 ...(customerAccountId ? { customerAccountId } : {}),
                 input: collectInquiryInput()
@@ -107,6 +251,8 @@ async function handleInquiry(event) {
         $("quoteTotal").textContent = `${result.totalAmountEGP} EGP`;
         $("quotePanel").classList.remove("hidden");
         hidePaymentResult();
+        $("paymentTimelineWrap").hidden = true;
+        setStep("confirm");
     } catch (error) {
         setError($("inquiryError"), error.message);
     }
@@ -127,7 +273,9 @@ async function handlePay() {
             }
         });
         showPaymentResult(payment);
-        if (String(payment.status).toUpperCase() === "UNKNOWN") {
+        setStep(["COMPLETED"].includes(String(payment.status).toUpperCase()) ? "done" : "confirm");
+        await showTimeline(payment.paymentReference);
+        if (["UNKNOWN", "INITIATED", "FUNDS_HELD", "SENT_TO_BILLER"].includes(String(payment.status).toUpperCase())) {
             startPolling(payment.paymentReference);
         }
     } catch (error) {
@@ -146,6 +294,8 @@ function handleNewAttempt() {
     newIdempotencyKey();
     $("quotePanel").classList.add("hidden");
     hidePaymentResult();
+    $("paymentTimelineWrap").hidden = true;
+    setStep("check");
 }
 
 if (initHeader("pay")) {

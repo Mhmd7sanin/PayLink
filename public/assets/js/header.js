@@ -37,7 +37,16 @@ function initialsOf(fullName) {
 }
 
 function navItemsForRole(role) {
-    const item = (page, href, label) => ({ page, href, label });
+    const item = (page, href, label, children) => ({ page, href, label, children });
+
+    // The Admin Console expands into one shortcut per account type; the
+    // console itself routes on these hashes.
+    const consoleSections = [
+        { href: "/admin.html#customers", label: "Customers" },
+        { href: "/admin.html#agents", label: "Agents" },
+        { href: "/admin.html#support", label: "Support" },
+        { href: "/admin.html#admins", label: "Admins" }
+    ];
 
     switch (role) {
         // Registered users never see the guest landing page (see pages/home.js),
@@ -57,10 +66,10 @@ function navItemsForRole(role) {
         case "SUPPORT_EMPLOYEE":
             return [
                 item("history", "/history.html", "Payment Investigations"),
-                item("admin", "/admin.html", "Admin Console")
+                item("admin", "/admin.html", "Admin Console", consoleSections)
             ];
         case "ADMIN":
-            return [item("admin", "/admin.html", "Admin Console")];
+            return [item("admin", "/admin.html", "Admin Console", consoleSections)];
         default:
             return [];
     }
@@ -80,46 +89,74 @@ export function renderHeader(activePage) {
     const showAdmin = signedIn && isSupportOrAdmin();
     const navItems = signedIn && account ? navItemsForRole(account.role) : [];
 
-    const signedInActions = signedIn && account
-        ? `
+    const signedOutActions = `
+          <div class="nav-auth">
+            <a class="nav-link" href="/login.html">Log in</a>
+            <a class="button-link primary-link" href="/register.html">Create account <span class="btn-arrow" aria-hidden="true">→</span></a>
+          </div>`;
+
+    const appShell = signedIn && account;
+    const brandMark = `
+        <a class="brand" href="/index.html">
+          <img src="/assets/img/logo.svg" alt="PayLink logo">
+          <span>PayLink<small>Bill Payments</small></span>
+        </a>`;
+    const themeButton = `
+          <button type="button" class="icon-button" id="themeToggle" aria-label="Toggle dark mode" title="Toggle theme">
+            <span class="theme-icon-moon">${MOON}</span>
+            <span class="theme-icon-sun">${SUN}</span>
+          </button>`;
+    const navHtml = signedIn && navItems.length
+        ? `<nav class="main-nav" aria-label="Main">${navItems
+              .map(
+                  (item) => `
+            <a class="nav-link ${item.page === activePage ? "active" : ""}"${item.page === activePage ? ' aria-current="page"' : ""} data-page="${item.page}" href="${item.href}">${item.label}</a>
+            ${item.children?.length
+                ? `<div class="nav-sub" aria-label="${escapeHtml(item.label)} sections">${item.children
+                      .map((child) => `<a class="nav-sub-link" href="${child.href}">${escapeHtml(child.label)}</a>`)
+                      .join("")}</div>`
+                : ""}`
+              )
+              .join("")}</nav>`
+        : "";
+
+    host.innerHTML = appShell ? `
+    <header class="topbar topbar--app">
+      <a class="skip-link" href="#top">Skip to content</a>
+      <div class="sidebar-brand">
+        ${brandMark}
+        ${themeButton}
+      </div>
+      ${navHtml}
+      <div class="sidebar-foot">
+        <div class="sidebar-tools">
           <a class="icon-button" href="${showAdmin ? "/admin.html" : "/history.html"}" aria-label="Activity and notifications" title="Activity">
             ${BELL}<span class="notification-dot" aria-hidden="true"></span>
           </a>
           ${showAdmin ? `<a class="icon-button" href="/admin.html" aria-label="System settings" title="System">${GEAR}</a>` : ""}
-          <div class="account-chip">
-            <span class="avatar" aria-hidden="true">${escapeHtml(initialsOf(account.fullName))}</span>
-            <span class="account-meta">
-              <strong>${escapeHtml(account.fullName)}</strong>
-              <small>${escapeHtml(account.role)}</small>
-            </span>
-            <button type="button" id="logoutButton" class="chip-button">Log out</button>
-          </div>`
-        : "";
-
-    const signedOutActions = `
-          <div class="nav-auth">
-            <a class="nav-link" href="/login.html">Log in</a>
-            <a class="button-link primary-link" href="/register.html">Create account</a>
-          </div>`;
-
-    host.innerHTML = `
+        </div>
+        <div class="account-chip sidebar-account">
+          <span class="avatar" aria-hidden="true">${escapeHtml(initialsOf(account.fullName))}</span>
+          <span class="account-meta">
+            <strong>${escapeHtml(account.fullName)}</strong>
+            <small>${escapeHtml(account.role)}</small>
+          </span>
+        </div>
+        <button type="button" id="logoutButton" class="chip-button sidebar-logout">Log out</button>
+      </div>
+    </header>` : `
     <header class="topbar">
+      <a class="skip-link" href="#top">Skip to content</a>
       <div class="header-row">
-        <a class="brand" href="/index.html">
-          <img src="/assets/img/logo.svg" alt="PayLink logo">
-          <span>PayLink<small>Bill Payments</small></span>
-        </a>
+        ${brandMark}
 
         <div class="header-actions">
-          <button type="button" class="icon-button" id="themeToggle" aria-label="Toggle dark mode" title="Toggle theme">
-            <span class="theme-icon-moon">${MOON}</span>
-            <span class="theme-icon-sun">${SUN}</span>
-          </button>
-          ${signedInActions || signedOutActions}
+          ${themeButton}
+          ${signedOutActions}
         </div>
       </div>
 
-      ${signedIn && navItems.length ? `<nav class="main-nav" aria-label="Main">${navItems.map((item) => `<a class="nav-link ${item.page === activePage ? "active" : ""}" data-page="${item.page}" href="${item.href}">${item.label}</a>`).join("")}</nav>` : ""}
+      ${navHtml}
     </header>`;
 
     initThemeToggle(host.querySelector("#themeToggle"));

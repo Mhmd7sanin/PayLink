@@ -2,10 +2,14 @@ const THEME_KEY = "paylink_theme";
 
 export function getStoredTheme() {
     try {
-        return localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light";
+        const stored = localStorage.getItem(THEME_KEY);
+        if (stored === "dark" || stored === "light") return stored;
     } catch {
-        return "light";
+        // Storage may be unavailable (private mode); fall through to the OS preference.
     }
+    return typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches
+        ? "dark"
+        : "light";
 }
 
 export function applyTheme(theme) {

@@ -89,12 +89,14 @@ if (initHeader("wallet")) {
     // Role-shaped wallet: customers top up by card; agents see their
     // commission wallet and the cash-credit form instead.
     const role = getAccount()?.role;
+    const walletForms = $("walletForms");
     if (role === "AGENT") {
         $("walletTitle").textContent = "Agent wallet";
         $("walletSubtitle").textContent = "Commissions from customer payments land here. Use the cash form to credit customers.";
         $("topUpForm").hidden = true;
     } else {
         $("agentTopUpForm").hidden = true;
+        walletForms.classList.remove("two"); // one visible form: full width, no empty column
     }
 
     if (role === "CUSTOMER" && getAccount()?.verificationLevel === "BASIC") {

@@ -9,8 +9,68 @@ export function escapeHtml(value) {
         .replaceAll("'", "&#39;");
 }
 
+// Dates across the app: a stable readable stamp ("Dec 17, 2026 · 9:24 PM"),
+// a day label for grouped tables ("Today · Dec 17"), and a short relative
+// age for recent activity. Raw values never leak into the UI.
+const DATE_TIME = new Intl.DateTimeFormat(undefined, {
+    year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"
+});
+const TIME_ONLY = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const DAY_ONLY = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
+const MONTH_DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+
+function toDate(value) {
+    if (!value) return null;
+    const date = value instanceof Date ? value : new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+}
+
 export function formatDateTime(value) {
-    return value ? new Date(value).toLocaleString() : "—";
+    const date = toDate(value);
+    return date ? DATE_TIME.format(date) : "—";
+}
+
+// One day label for a grouped list: Today / Yesterday, else the full date.
+export function formatDayLabel(value, now = new Date()) {
+    const date = toDate(value);
+    if (!date) return "Unknown date";
+    const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+    if (sameDay(date, now)) return `Today · ${MONTH_DAY.format(date)}`;
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    if (sameDay(date, yesterday)) return `Yesterday · ${MONTH_DAY.format(date)}`;
+    return DAY_ONLY.format(date);
+}
+
+// Short age for recent items ("2 min ago"), the time of day for yesterday,
+// and the plain date beyond that.
+export function formatRelative(value, now = new Date()) {
+    const date = toDate(value);
+    if (!date) return "—";
+    const diffMs = now.getTime() - date.getTime();
+    if (diffMs < 0) return formatDateTime(date);
+    const minutes = Math.floor(diffMs / 60000);
+    if (minutes < 1) return "just now";
+    if (minutes < 60) return `${minutes} min ago`;
+    const label = formatDayLabel(date, now);
+    if (label.startsWith("Today")) return `${Math.floor(minutes / 60)} h ago`;
+    if (label.startsWith("Yesterday")) return `yesterday · ${TIME_ONLY.format(date)}`;
+    return DAY_ONLY.format(date);
+}
+
+// Groups newest-first rows into day buckets for tables:
+// [{ dayKey, label, items }] preserving the incoming order inside a day.
+export function groupByDay(items, getDate, now = new Date()) {
+    const groups = new Map();
+    for (const item of items || []) {
+        const date = toDate(getDate(item));
+        const key = date ? `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}` : "unknown";
+        if (!groups.has(key)) {
+            groups.set(key, { dayKey: key, label: date ? formatDayLabel(date, now) : "Unknown date", items: [] });
+        }
+        groups.get(key).items.push(item);
+    }
+    return [...groups.values()];
 }
 
 export function formatDuration(ms) {
@@ -57,7 +117,7 @@ export function renderTimeline(container, payment, events) {
             return `<div class="timeline-step ${cls}">
                 <div class="timeline-dot">${cls === "done" ? "✓" : cls === "failed" ? "!" : index + 1}</div>
                 <div class="timeline-body">
-                    <strong>${escapeHtml(event.newStatus)} ${statusChip(event.newStatus)}</strong>
+                    <strong>${escapeHtml(event.newStatus)} ${statusChip(event.newStatus)}${cls === "current" ? ' <span class="status-chip warn">In progress</span>' : ""}</strong>
                     <small>${escapeHtml(formatDateTime(event.occurredAt))}${event.previousStatus ? ` · from ${escapeHtml(event.previousStatus)}` : ""}${event.details ? ` · ${escapeHtml(event.details)}` : ""}</small>
                 </div>
                 <div class="timeline-duration">${duration ? `+${duration}` : ""}</div>
