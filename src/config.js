@@ -110,10 +110,14 @@ const config = {
     // above). Read once at startup: changing it requires an app restart.
     agentCommissionRate,
 
-    // ElectroCo biller integration.
+    // ElectroCo v2 biller integration (signed requests; see
+    // src/modules/integrations/electroco/signing.js). Dev defaults match
+    // the mock's defaults — always set real values outside local dev.
     integrations: {
         electroco: {
             baseUrl: process.env.ELECTROCO_BASE_URL || "http://localhost:9101",
+            apiKey: process.env.ELECTROCO_API_KEY || "paylink-dev",
+            signingSecret: process.env.ELECTROCO_SIGNING_SECRET || "electroco-dev-secret",
             timeoutMs: electrocoTimeoutMs
         }
     },

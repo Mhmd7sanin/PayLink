@@ -1,30 +1,39 @@
 const { parseEGP } = require("../../../domain/money");
 const { BillerTimeoutError, BillerProtocolError } = require("./errors");
+const { signRequest } = require("./signing");
 const {
     extractMeterNumber,
     toInquiryResult,
     toPaymentResult,
     toPaymentRequest,
-    externalErrorCode
+    externalErrorCode,
+    PATHS
 } = require("./dto");
 
-// ElectroCo v1 adapter (REST/JSON). Implements the shared integration
-// contract from docs/architecture/contracts.md §2:
+// ElectroCo v2 adapter (REST/JSON, signed). Implements the shared
+// integration contract from docs/architecture/contracts.md §2:
 //   inquire(input)                        -> { billAmountEGP }
 //   pay({ paymentReference, amountEGP })  -> { outcome, billerReference?, reason? }
 //   queryStatus({ paymentReference })     -> same outcome shape
-// amountEGP is always the bill amount only; PayLink's service fee never
-// leaves the payments/accounts modules. All wire field mapping lives in
-// dto.js; ambiguous failures throw BillerTimeoutError so Payments can
-// hold the money in UNKNOWN instead of guessing an outcome.
+// v2 wire changes (confined to this folder + the mock): amounts are
+// integer piasters, fields are renamed (meterId/payRef/state/txRef),
+// and every request carries X-Api-Key/X-Timestamp/X-Signature
+// (HMAC-SHA256 over method+path+timestamp+body). amountEGP internally
+// is always the bill amount only; the service fee never leaves Payments.
 
-// Creates an ElectroCo adapter bound to a base URL, request timeout, and
-// fetch implementation (Node's global fetch by default; injected in tests).
+// Creates a v2 ElectroCo adapter bound to base URL, API key/secret,
+// request timeout, and fetch implementation (injected in tests).
 function createElectroCoAdapter(options = {}) {
-    const { baseUrl, timeoutMs = 10000, fetchImpl } = options || {};
+    const { baseUrl, apiKey, signingSecret, timeoutMs = 10000, fetchImpl, nowSeconds } = options || {};
 
     if (typeof baseUrl !== "string" || baseUrl.trim() === "") {
         throw new TypeError("baseUrl must be a non-empty string");
+    }
+    if (typeof apiKey !== "string" || apiKey.trim() === "") {
+        throw new TypeError("apiKey must be a non-empty string");
+    }
+    if (typeof signingSecret !== "string" || signingSecret === "") {
+        throw new TypeError("signingSecret must be a non-empty string");
     }
     if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
         throw new TypeError("timeoutMs must be a positive number");
@@ -33,15 +42,32 @@ function createElectroCoAdapter(options = {}) {
     if (typeof fetchFn !== "function") {
         throw new TypeError("fetchImpl must be a function");
     }
+    const clock = typeof nowSeconds === "function"
+        ? nowSeconds
+        : () => Math.floor(Date.now() / 1000);
     const origin = baseUrl.trim().replace(/\/+$/, "");
 
-    // Sends one HTTP request with the configured timeout. Timeout and
-    // transport failures are ambiguous (the biller may have received the
-    // request), so both surface as BillerTimeoutError.
-    async function send(path, requestOptions = {}) {
+    // Sends one signed v2 request. Timeout/transport failures are
+    // ambiguous (the biller may have received it) => BillerTimeoutError.
+    async function send(method, path, bodyObject) {
+        const body = bodyObject === undefined ? "" : JSON.stringify(bodyObject);
+        const timestamp = String(clock());
+        const signature = signRequest({ secret: signingSecret, method, path, timestamp, body });
+
+        const headers = {
+            "X-Api-Key": apiKey,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature
+        };
+        if (bodyObject !== undefined) {
+            headers["Content-Type"] = "application/json";
+        }
+
         try {
             return await fetchFn(`${origin}${path}`, {
-                ...requestOptions,
+                method,
+                headers,
+                body: bodyObject === undefined ? undefined : body,
                 signal: AbortSignal.timeout(timeoutMs)
             });
         } catch (error) {
@@ -55,8 +81,7 @@ function createElectroCoAdapter(options = {}) {
         }
     }
 
-    // Reads a response body as JSON for a success response. Invalid JSON
-    // is a protocol error: the biller's answer cannot be trusted.
+    // Reads a response body as JSON for a success response.
     async function readJsonBody(response, context) {
         try {
             return await response.json();
@@ -77,8 +102,7 @@ function createElectroCoAdapter(options = {}) {
         }
     }
 
-    // Throws BillerTimeoutError for HTTP 5xx: the biller may or may not
-    // have processed the request, so the outcome is unknown.
+    // Throws BillerTimeoutError for HTTP 5xx: outcome unknown.
     function assertNotAmbiguousFailure(response, context) {
         if (response.status >= 500 && response.status <= 599) {
             throw new BillerTimeoutError(
@@ -87,8 +111,7 @@ function createElectroCoAdapter(options = {}) {
         }
     }
 
-    // Throws BillerProtocolError for an unexpected non-success status,
-    // preserving the biller's error code when one was sent.
+    // Throws BillerProtocolError for an unexpected non-success status.
     async function throwForUnexpectedStatus(response, context) {
         const code = await readExternalCode(response);
         throw new BillerProtocolError(
@@ -105,10 +128,11 @@ function createElectroCoAdapter(options = {}) {
         return paymentReference.trim();
     }
 
-    // GET /bills/{meterNumber} -> { billAmountEGP }
+    // GET /v2/bills/{meterId} -> { billAmountEGP }
     async function inquire(input) {
         const meterNumber = extractMeterNumber(input);
-        const response = await send(`/bills/${encodeURIComponent(meterNumber)}`, { method: "GET" });
+        const path = PATHS.inquiry(meterNumber);
+        const response = await send("GET", path);
 
         assertNotAmbiguousFailure(response, "bill inquiry");
         if (response.status !== 200) {
@@ -117,22 +141,21 @@ function createElectroCoAdapter(options = {}) {
         return toInquiryResult(await readJsonBody(response, "bill inquiry"));
     }
 
-    // POST /payments -> { outcome: SUCCEEDED | REFUSED, ... }
+    // POST /v2/payments -> { outcome: SUCCEEDED | REFUSED, ... }
     async function pay({ paymentReference, amountEGP, input } = {}) {
         const reference = requirePaymentReference(paymentReference);
         const meterNumber = extractMeterNumber(input);
         const billAmount = parseEGP(amountEGP);
         if (billAmount.isNegative()) {
-            throw new RangeError(`amountEGP must not be negative: ${billAmount}`);
+            throw new RangeError(`amountEGP must not be negative: ${amountEGP}`);
         }
 
-        const response = await send("/payments", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(
-                toPaymentRequest({ paymentReference: reference, meterNumber, amountEGP: billAmount })
-            )
-        });
+        const path = PATHS.pay();
+        const response = await send(
+            "POST",
+            path,
+            toPaymentRequest({ paymentReference: reference, meterNumber, amountEGP: billAmount })
+        );
 
         assertNotAmbiguousFailure(response, "payment");
         if (response.status === 202) {
@@ -144,14 +167,12 @@ function createElectroCoAdapter(options = {}) {
         return toPaymentResult(await readJsonBody(response, "payment"));
     }
 
-    // GET /payments/{paymentReference} -> same outcome shape as pay.
-    // A 404 means the biller has no record of the payment (confirmed
-    // non-receipt), which is the one safe REFUSED path from UNKNOWN.
-    // Lookup keys on paymentReference because billerReference is unknown
-    // for payments whose original response timed out.
+    // GET /v2/payments/{payRef} -> same outcome shape as pay.
+    // A 404 means the biller has no record (confirmed non-receipt).
     async function queryStatus({ paymentReference } = {}) {
         const reference = requirePaymentReference(paymentReference);
-        const response = await send(`/payments/${encodeURIComponent(reference)}`, { method: "GET" });
+        const path = PATHS.status(reference);
+        const response = await send("GET", path);
 
         if (response.status === 404) {
             const code = await readExternalCode(response);

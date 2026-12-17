@@ -10,6 +10,21 @@ const {
     BillerProtocolError
 } = require("../../src/modules/integrations/electroco/errors");
 const { formatEGP } = require("../../src/domain/money");
+const { signRequest } = require("../../src/modules/integrations/electroco/signing");
+
+// v2 signing constants shared by the mock under test and this suite.
+const API_KEY = "paylink-dev";
+const SIGNING_SECRET = "electroco-dev-secret";
+
+// Builds signed headers for one raw v2 request.
+function signedHeaders(method, path, body = "") {
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    return {
+        "X-Api-Key": API_KEY,
+        "X-Timestamp": timestamp,
+        "X-Signature": signRequest({ secret: SIGNING_SECRET, method, path, timestamp, body })
+    };
+}
 
 // Starts a mock on an ephemeral port for the duration of fn, then closes it.
 async function withMock(options, fn) {
@@ -27,28 +42,31 @@ async function withMock(options, fn) {
     }
 }
 
-// Sends a JSON POST and returns { status, body }.
+// Sends a signed JSON POST and returns { status, body }.
 async function postJson(baseUrl, path, payload) {
+    const body = JSON.stringify(payload);
     const response = await fetch(`${baseUrl}${path}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
+        headers: { "Content-Type": "application/json", ...signedHeaders("POST", path, body) },
+        body
     });
     return { status: response.status, body: await response.json() };
 }
 
-// Sends a GET and returns { status, body }.
+// Sends a signed GET and returns { status, body }. /health stays unsigned.
 async function getJson(baseUrl, path) {
-    const response = await fetch(`${baseUrl}${path}`);
+    const headers = path === "/health" ? {} : signedHeaders("GET", path);
+    const response = await fetch(`${baseUrl}${path}`, { headers });
     return { status: response.status, body: await response.json() };
 }
 
 const KNOWN_METER = "123456789";
 const KNOWN_AMOUNT = "350.00";
+const KNOWN_PIASTERS = 35000;
 
 // Creates a real adapter pointed at a started mock.
 function adapterFor(baseUrl, timeoutMs = 10000) {
-    return createElectroCoAdapter({ baseUrl, timeoutMs });
+    return createElectroCoAdapter({ baseUrl, apiKey: API_KEY, signingSecret: SIGNING_SECRET, timeoutMs });
 }
 
 // Polls queryStatus until it stops reporting PROCESSING (surfaced by the
@@ -75,65 +93,65 @@ test("GET /health returns a successful health response", async () => {
     });
 });
 
-test("GET /bills/:meterNumber returns the fixture amount for a known meter", async () => {
+test("GET /v2/bills/:meterId returns the fixture amount for a known meter", async () => {
     await withMock(undefined, async (baseUrl) => {
-        const { status, body } = await getJson(baseUrl, `/bills/${KNOWN_METER}`);
+        const { status, body } = await getJson(baseUrl, `/v2/bills/${KNOWN_METER}`);
         assert.equal(status, 200);
-        assert.equal(body.meterNumber, KNOWN_METER);
-        assert.equal(body.amountEGP, KNOWN_AMOUNT);
+        assert.equal(body.meterId, KNOWN_METER);
+        assert.equal(body.amountPiasters, KNOWN_PIASTERS);
     });
 });
 
-test("GET /bills/:meterNumber returns 404 METER_NOT_FOUND for an unknown meter", async () => {
+test("GET /v2/bills/:meterId returns 404 METER_NOT_FOUND for an unknown meter", async () => {
     await withMock(undefined, async (baseUrl) => {
-        const { status, body } = await getJson(baseUrl, "/bills/000000000");
+        const { status, body } = await getJson(baseUrl, "/v2/bills/000000000");
         assert.equal(status, 404);
         assert.equal(body.error.code, "METER_NOT_FOUND");
     });
 });
 
-test("POST /payments returns PAID with a billerReference for the correct amount", async () => {
+test("POST /v2/payments returns SETTLED with a txRef for the correct amount", async () => {
     await withMock(undefined, async (baseUrl) => {
-        const { status, body } = await postJson(baseUrl, "/payments", {
-            paymentReference: "PAY-TEST-001",
-            meterNumber: KNOWN_METER,
-            amountEGP: KNOWN_AMOUNT
+        const { status, body } = await postJson(baseUrl, "/v2/payments", {
+            payRef: "PAY-TEST-001",
+            meterId: KNOWN_METER,
+            amountPiasters: KNOWN_PIASTERS
         });
         assert.equal(status, 200);
-        assert.equal(body.status, "PAID");
-        assert.equal(body.paymentReference, "PAY-TEST-001");
-        assert.equal(typeof body.billerReference, "string");
-        assert.ok(body.billerReference.length > 0);
+        assert.equal(body.state, "SETTLED");
+        assert.equal(body.payRef, "PAY-TEST-001");
+        assert.equal(typeof body.txRef, "string");
+        assert.ok(body.txRef.length > 0);
     });
 });
 
 test("POST /payments returns REFUSED with AMOUNT_MISMATCH when the amount differs", async () => {
     await withMock(undefined, async (baseUrl) => {
-        const { status, body } = await postJson(baseUrl, "/payments", {
-            paymentReference: "PAY-TEST-002",
-            meterNumber: KNOWN_METER,
-            amountEGP: "100.00"
+        const { status, body } = await postJson(baseUrl, "/v2/payments", {
+            payRef: "PAY-TEST-002",
+            meterId: KNOWN_METER,
+            amountPiasters: 10000
         });
         assert.equal(status, 200);
-        assert.equal(body.status, "REFUSED");
+        assert.equal(body.state, "REJECTED");
         assert.equal(body.reason, "AMOUNT_MISMATCH");
     });
 });
 
-test("GET /payments/:paymentReference returns the stored payment result", async () => {
+test("GET /v2/payments/:payRef returns the stored payment result", async () => {
     await withMock(undefined, async (baseUrl) => {
-        const created = await postJson(baseUrl, "/payments", {
-            paymentReference: "PAY-TEST-003",
-            meterNumber: KNOWN_METER,
-            amountEGP: KNOWN_AMOUNT
+        const created = await postJson(baseUrl, "/v2/payments", {
+            payRef: "PAY-TEST-003",
+            meterId: KNOWN_METER,
+            amountPiasters: KNOWN_PIASTERS
         });
         assert.equal(created.status, 200);
 
-        const { status, body } = await getJson(baseUrl, "/payments/PAY-TEST-003");
+        const { status, body } = await getJson(baseUrl, "/v2/payments/PAY-TEST-003");
         assert.equal(status, 200);
         assert.deepEqual(body, created.body);
 
-        const missing = await getJson(baseUrl, "/payments/PAY-TEST-UNKNOWN");
+        const missing = await getJson(baseUrl, "/v2/payments/PAY-TEST-UNKNOWN");
         assert.equal(missing.status, 404);
     });
 });
@@ -141,12 +159,12 @@ test("GET /payments/:paymentReference returns the stored payment result", async 
 test("repeated identical POST /payments returns the original result without reprocessing", async () => {
     await withMock(undefined, async (baseUrl) => {
         const payload = {
-            paymentReference: "PAY-TEST-004",
-            meterNumber: KNOWN_METER,
-            amountEGP: KNOWN_AMOUNT
+            payRef: "PAY-TEST-004",
+            meterId: KNOWN_METER,
+            amountPiasters: KNOWN_PIASTERS
         };
-        const first = await postJson(baseUrl, "/payments", payload);
-        const second = await postJson(baseUrl, "/payments", payload);
+        const first = await postJson(baseUrl, "/v2/payments", payload);
+        const second = await postJson(baseUrl, "/v2/payments", payload);
         assert.equal(first.status, 200);
         assert.equal(second.status, 200);
         assert.deepEqual(second.body, first.body);
@@ -155,17 +173,17 @@ test("repeated identical POST /payments returns the original result without repr
 
 test("reusing a paymentReference with different data returns 409 Conflict", async () => {
     await withMock(undefined, async (baseUrl) => {
-        const first = await postJson(baseUrl, "/payments", {
-            paymentReference: "PAY-TEST-005",
-            meterNumber: KNOWN_METER,
-            amountEGP: KNOWN_AMOUNT
+        const first = await postJson(baseUrl, "/v2/payments", {
+            payRef: "PAY-TEST-005",
+            meterId: KNOWN_METER,
+            amountPiasters: KNOWN_PIASTERS
         });
         assert.equal(first.status, 200);
 
-        const conflict = await postJson(baseUrl, "/payments", {
-            paymentReference: "PAY-TEST-005",
-            meterNumber: KNOWN_METER,
-            amountEGP: "100.00"
+        const conflict = await postJson(baseUrl, "/v2/payments", {
+            payRef: "PAY-TEST-005",
+            meterId: KNOWN_METER,
+            amountPiasters: 10000
         });
         assert.equal(conflict.status, 409);
         assert.equal(conflict.body.error.code, "PAYMENT_REFERENCE_CONFLICT");
@@ -175,23 +193,23 @@ test("reusing a paymentReference with different data returns 409 Conflict", asyn
 test("POST /payments with an unknown meter returns REFUSED METER_NOT_FOUND and follows dedupe rules", async () => {
     await withMock(undefined, async (baseUrl) => {
         const payload = {
-            paymentReference: "PAY-TEST-006",
-            meterNumber: "000000000",
-            amountEGP: "100.00"
+            payRef: "PAY-TEST-006",
+            meterId: "000000000",
+            amountPiasters: 10000
         };
-        const first = await postJson(baseUrl, "/payments", payload);
+        const first = await postJson(baseUrl, "/v2/payments", payload);
         assert.equal(first.status, 200);
-        assert.equal(first.body.status, "REFUSED");
+        assert.equal(first.body.state, "REJECTED");
         assert.equal(first.body.reason, "METER_NOT_FOUND");
-        assert.equal(first.body.billerReference, undefined);
+        assert.equal(first.body.txRef, undefined);
 
-        const replay = await postJson(baseUrl, "/payments", payload);
+        const replay = await postJson(baseUrl, "/v2/payments", payload);
         assert.equal(replay.status, 200);
         assert.deepEqual(replay.body, first.body);
 
-        const conflict = await postJson(baseUrl, "/payments", {
+        const conflict = await postJson(baseUrl, "/v2/payments", {
             ...payload,
-            amountEGP: "200.00"
+            amountPiasters: 20000
         });
         assert.equal(conflict.status, 409);
         assert.equal(conflict.body.error.code, "PAYMENT_REFERENCE_CONFLICT");
@@ -200,19 +218,19 @@ test("POST /payments with an unknown meter returns REFUSED METER_NOT_FOUND and f
 
 test("malformed percent-encoded path returns 400 VALIDATION_ERROR instead of 500", async () => {
     await withMock(undefined, async (baseUrl) => {
-        const { status, body } = await getJson(baseUrl, "/bills/%E0%A4%A");
+        const { status, body } = await getJson(baseUrl, "/v2/bills/%E0%A4%A");
         assert.equal(status, 400);
         assert.equal(body.error.code, "VALIDATION_ERROR");
     });
 });
 
 test("custom fixtures override the default meter amounts", async () => {
-    await withMock({ fixtures: { "555000111": "75.25" } }, async (baseUrl) => {
-        const { status, body } = await getJson(baseUrl, "/bills/555000111");
+    await withMock({ fixtures: { "555000111": 7525 } }, async (baseUrl) => {
+        const { status, body } = await getJson(baseUrl, "/v2/bills/555000111");
         assert.equal(status, 200);
-        assert.equal(body.amountEGP, "75.25");
+        assert.equal(body.amountPiasters, 7525);
 
-        const missing = await getJson(baseUrl, `/bills/${KNOWN_METER}`);
+        const missing = await getJson(baseUrl, `/v2/bills/${KNOWN_METER}`);
         assert.equal(missing.status, 404);
     });
 });
