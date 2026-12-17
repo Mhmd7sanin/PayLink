@@ -21,5 +21,7 @@
 
 | **Date** | **Author** | **Stage** | **Tool and model** | **Prompt** | **Summary of answer** | **Verdict (accepted, fixed, rejected) and why** |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 2026-12-15 | Judy | Architecture planning | OpenCode | Task summarized, not verbatim: Decide how the TopUpNet adapter should interpret the biller's initial ACCEPTED response, distinguishing acknowledgement from final payment success. | ACCEPTED is only an acknowledgement that TopUpNet received the request. The adapter maps it to PENDING and waits for a later callback or status query for the final result. | **ACCEPTED** — Reason: this follows the asynchronous TopUpNet payment flow and prevents premature payment success. |
+| 2026-12-15 | Judy | DevOps / CI troubleshooting | OpenCode | Task summarized, not verbatim: Diagnose notification CI failures and configure RabbitMQ Management service and its health check for the real RabbitMQ integration test. | The initial solution used BusyBox wget with localhost in the RabbitMQ health check. GitHub Actions marked the service unhealthy because localhost resolved to IPv6 ::1 while the Management API listener was reachable through IPv4. | **REJECTED** — Reason: the health check failed in GitHub Actions even though RabbitMQ had started successfully. The corrected solution used `rabbitmq-diagnostics ping` and `rabbitmq-diagnostics check_port_connectivity`, after which CI runs #36 and #37 passed. |
 
 
