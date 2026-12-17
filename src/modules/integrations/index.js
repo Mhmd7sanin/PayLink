@@ -18,6 +18,8 @@ const adapterFactories = new Map([
         (overrides = {}) =>
             createElectroCoAdapter({
                 baseUrl: config.integrations.electroco.baseUrl,
+                apiKey: config.integrations.electroco.apiKey,
+                signingSecret: config.integrations.electroco.signingSecret,
                 timeoutMs: config.integrations.electroco.timeoutMs,
                 ...overrides
             })

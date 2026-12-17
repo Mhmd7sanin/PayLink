@@ -27,6 +27,8 @@ services:
 
       ELECTROCO_BASE_URL: http://electroco-mock:9101
       ELECTROCO_TIMEOUT_MS: ${ELECTROCO_TIMEOUT_MS:-10000}
+      ELECTROCO_API_KEY: ${ELECTROCO_API_KEY:-paylink-dev}
+      ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-electroco-dev-secret}
 
       AQUACO_BASE_URL: http://aquaco-mock:3102
       AQUACO_TIMEOUT_MS: ${AQUACO_TIMEOUT_MS:-10000}
@@ -137,6 +139,8 @@ services:
     environment:
       PORT: 9101
       ELECTROCO_MOCK_MODE: ${ELECTROCO_MOCK_MODE:-normal}
+      ELECTROCO_API_KEY: ${ELECTROCO_API_KEY:-paylink-dev}
+      ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-electroco-dev-secret}
 
     ports:
       - "9101:9101"

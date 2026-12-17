@@ -1,18 +1,29 @@
 const http = require("node:http");
+const crypto = require("node:crypto");
 
-// ElectroCo v1 mock biller (REST/JSON). Standalone server with no
-// dependencies on the PayLink application or database: fixture bills
-// and completed payments live in memory only.
-// Run standalone: node mocks/electroco/server.js (PORT, ELECTROCO_MOCK_MODE).
+// ElectroCo v2 mock biller (REST/JSON, signed). Standalone server with no
+// dependencies on the PayLink application or database: fixture bills and
+// completed payments live in memory only.
+// Run standalone: node mocks/electroco/server.js
+// (PORT, ELECTROCO_MOCK_MODE, ELECTROCO_API_KEY, ELECTROCO_SIGNING_SECRET).
+//
+// v2 wire contract:
+//   Headers (every request): X-Api-Key, X-Timestamp (unix seconds),
+//     X-Signature = hex HMAC-SHA256(secret, METHOD\nPATH\nTIMESTAMP\nBODY)
+//   GET  /v2/bills/{meterId}        -> { meterId, amountPiasters }
+//   POST /v2/payments { payRef, meterId, amountPiasters }
+//     -> { payRef, meterId, amountPiasters, state: SETTLED|REJECTED, txRef?, reason? }
+//   GET  /v2/payments/{payRef}      -> same shape; 202 while processing
+// Amounts are integer piasters (1 EGP = 100). Idempotent on payRef.
 
-// Default fixture bills: meter number -> amount owed, EGP decimal string.
 const DEFAULT_FIXTURES = Object.freeze({
-    "123456789": "350.00",
-    "987654321": "125.50",
-    "555000111": "75.25"
+    "123456789": 35000,
+    "987654321": 12550,
+    "555000111": 7525
 });
 
 const SUPPORTED_MODES = ["normal", "delay", "refuse", "http500", "malformed"];
+const SIGNATURE_WINDOW_SECONDS = 300;
 
 // Sends a JSON response body with the given status code.
 function sendJson(res, statusCode, body) {
@@ -24,47 +35,70 @@ function sendJson(res, statusCode, body) {
     res.end(payload);
 }
 
-// Sends an error response in the project envelope: { error: { code, message } }.
+// Sends an error response in the v2 envelope: { error: { code, message } }.
 function sendError(res, statusCode, code, message) {
     sendJson(res, statusCode, { error: { code, message } });
 }
 
-// Parses an EGP decimal string into integer piasters (cents), or null when
-// the value is not a non-negative amount with at most two decimal places.
-// String arithmetic only: no floating-point ever touches money.
-function amountToCents(value) {
-    if (typeof value !== "string" || !/^\d+(\.\d{1,2})?$/.test(value)) {
-        return null;
-    }
-    const [whole, fraction = ""] = value.split(".");
-    return BigInt(whole) * 100n + BigInt((fraction + "00").slice(0, 2));
-}
-
-// Formats integer piasters (cents) as an EGP decimal string with two places.
-function centsToAmount(cents) {
-    return `${cents / 100n}.${String(cents % 100n).padStart(2, "0")}`;
-}
-
-// Reads and JSON-parses a request body. Resolves null on invalid JSON.
-function readJsonBody(req) {
+// Reads the full raw request body as a utf8 string (needed for signing).
+function readRawBody(req) {
     return new Promise((resolve, reject) => {
         const chunks = [];
         req.on("data", (chunk) => chunks.push(chunk));
-        req.on("end", () => {
-            try {
-                resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-            } catch {
-                resolve(null);
-            }
-        });
+        req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
         req.on("error", reject);
     });
 }
 
-// Builds the ElectroCo mock as an unstarted http.Server.
-// options.mode      failure mode: normal | delay | refuse | http500 | malformed
-// options.delayMs   delay before a delayed payment settles (default 12000)
-// options.fixtures  meter number -> EGP decimal string (defaults above)
+// Computes the expected hex HMAC-SHA256 signature for one request.
+function expectedSignature({ secret, method, path, timestamp, body }) {
+    return crypto
+        .createHmac("sha256", secret)
+        .update(`${method.toUpperCase()}\n${path}\n${timestamp}\n${body}`)
+        .digest("hex");
+}
+
+// Timing-safe signature comparison (length-checked first).
+function signaturesMatch(expectedHex, providedHex) {
+    if (typeof providedHex !== "string") return false;
+    const expected = Buffer.from(expectedHex, "utf8");
+    const provided = Buffer.from(providedHex, "utf8");
+    if (expected.length !== provided.length) return false;
+    try {
+        return crypto.timingSafeEqual(expected, provided);
+    } catch {
+        return false;
+    }
+}
+
+// Verifies api key, timestamp freshness, and signature. Returns an error
+// {status, code, message} or null when the request is authentic.
+function verifyRequest({ req, method, path, rawBody, apiKey, secret, nowSeconds }) {
+    const providedKey = req.headers["x-api-key"];
+    const timestamp = req.headers["x-timestamp"];
+    const signature = req.headers["x-signature"];
+
+    if (providedKey !== apiKey) {
+        return { status: 401, code: "UNAUTHORIZED", message: "Invalid API key" };
+    }
+    const ts = Number(timestamp);
+    if (!timestamp || !Number.isInteger(ts) || Math.abs(nowSeconds() - ts) > SIGNATURE_WINDOW_SECONDS) {
+        return { status: 401, code: "STALE_REQUEST", message: "Request timestamp is missing or stale" };
+    }
+    const expected = expectedSignature({ secret, method, path, timestamp: String(timestamp), body: rawBody });
+    if (!signaturesMatch(expected, signature)) {
+        return { status: 401, code: "BAD_SIGNATURE", message: "Request signature is invalid" };
+    }
+    return null;
+}
+
+// Builds the ElectroCo v2 mock as an unstarted http.Server.
+// options.mode          failure mode: normal | delay | refuse | http500 | malformed
+// options.delayMs       delay before a delayed payment settles (default 12000)
+// options.fixtures      meterId -> amount in piasters (defaults above)
+// options.apiKey        required X-Api-Key value (default "paylink-dev")
+// options.signingSecret HMAC secret (default "electroco-dev-secret")
+// options.nowSeconds    clock override for tests (default: real time)
 function createElectroCoMock(options = {}) {
     const mode = options.mode || "normal";
     if (!SUPPORTED_MODES.includes(mode)) {
@@ -77,25 +111,24 @@ function createElectroCoMock(options = {}) {
         throw new TypeError("delayMs must be a non-negative number");
     }
     const fixtures = options.fixtures || DEFAULT_FIXTURES;
+    const apiKey = options.apiKey || "paylink-dev";
+    const signingSecret = options.signingSecret || "electroco-dev-secret";
+    const nowSeconds = typeof options.nowSeconds === "function"
+        ? options.nowSeconds
+        : () => Math.floor(Date.now() / 1000);
 
-    // Fixture amounts pre-converted to piasters for exact comparison.
-    const fixtureCents = new Map();
-    for (const [meterNumber, amountEGP] of Object.entries(fixtures)) {
-        const cents = amountToCents(amountEGP);
-        if (cents === null) {
-            throw new TypeError(`Invalid fixture amount for meter ${meterNumber}: ${amountEGP}`);
+    // Fixture amounts validated as non-negative safe-integer piasters.
+    const fixturePiasters = new Map();
+    for (const [meterId, amountPiasters] of Object.entries(fixtures)) {
+        if (!Number.isSafeInteger(amountPiasters) || amountPiasters < 0) {
+            throw new TypeError(`Invalid fixture amountPiasters for meter ${meterId}: ${amountPiasters}`);
         }
-        fixtureCents.set(meterNumber, cents);
+        fixturePiasters.set(meterId, amountPiasters);
     }
 
-    // Payment attempts by paymentReference:
-    // { meterNumber, amountCents, responseBody, settled } — the dedupe
-    // record. In delay mode a record starts unsettled (PROCESSING) and
-    // settles to its final responseBody once the delay elapses.
+    // Payment attempts by payRef: { meterId, amountPiasters, responseBody, settled }
     const payments = new Map();
     let billerSequence = 0;
-
-    // Outstanding delay timers, cleared when the server closes.
     const timers = new Set();
 
     // Sends a syntactically invalid JSON body (malformed mode).
@@ -109,110 +142,79 @@ function createElectroCoMock(options = {}) {
         return sendError(res, 500, "INTERNAL_ERROR", "ElectroCo mock simulated server error (http500 mode)");
     }
 
-    // Builds the final payment response body for a validated payment:
-    // PAID with a fresh billerReference, or REFUSED with its reason.
-    // In refuse mode every payment is refused with BILLER_REFUSED.
-    function buildPaymentResult(paymentReference, meterNumber, amountCents) {
+    // Builds the final v2 payment response body for a validated payment.
+    function buildPaymentResult(payRef, meterId, amountPiasters) {
         if (mode === "refuse") {
-            return {
-                paymentReference,
-                meterNumber,
-                amountEGP: centsToAmount(amountCents),
-                status: "REFUSED",
-                reason: "BILLER_REFUSED"
-            };
+            return { payRef, meterId, amountPiasters, state: "REJECTED", reason: "BILLER_REFUSED" };
         }
-        const fixtureAmountCents = fixtureCents.get(meterNumber);
-        if (fixtureAmountCents === undefined) {
-            return {
-                paymentReference,
-                meterNumber,
-                amountEGP: centsToAmount(amountCents),
-                status: "REFUSED",
-                reason: "METER_NOT_FOUND"
-            };
+        const fixtureAmount = fixturePiasters.get(meterId);
+        if (fixtureAmount === undefined) {
+            return { payRef, meterId, amountPiasters, state: "REJECTED", reason: "METER_NOT_FOUND" };
         }
-        if (fixtureAmountCents !== amountCents) {
-            return {
-                paymentReference,
-                meterNumber,
-                amountEGP: centsToAmount(amountCents),
-                status: "REFUSED",
-                reason: "AMOUNT_MISMATCH"
-            };
+        if (fixtureAmount !== amountPiasters) {
+            return { payRef, meterId, amountPiasters, state: "REJECTED", reason: "AMOUNT_MISMATCH" };
         }
         billerSequence += 1;
         return {
-            paymentReference,
-            meterNumber,
-            amountEGP: centsToAmount(amountCents),
-            status: "PAID",
-            billerReference: `EC-${String(billerSequence).padStart(6, "0")}`
+            payRef,
+            meterId,
+            amountPiasters,
+            state: "SETTLED",
+            txRef: `EC-${String(billerSequence).padStart(6, "0")}`
         };
     }
 
     // Builds the body for a payment that is still processing (delay mode).
-    function processingBody(paymentReference, meterNumber, amountCents) {
-        return {
-            paymentReference,
-            meterNumber,
-            amountEGP: centsToAmount(amountCents),
-            status: "PROCESSING"
-        };
+    function processingBody(payRef, meterId, amountPiasters) {
+        return { payRef, meterId, amountPiasters, state: "PROCESSING" };
     }
 
-    // Handles GET /bills/:meterNumber — bill inquiry by meter number.
-    function handleInquiry(res, meterNumber) {
+    // Handles GET /v2/bills/:meterId — bill inquiry by meter id.
+    function handleInquiry(res, meterId) {
         if (mode === "malformed") {
             return sendMalformed(res);
         }
-        const cents = fixtureCents.get(meterNumber);
-        if (cents === undefined) {
-            return sendError(res, 404, "METER_NOT_FOUND", `No bill found for meter ${meterNumber}`);
+        const amountPiasters = fixturePiasters.get(meterId);
+        if (amountPiasters === undefined) {
+            return sendError(res, 404, "METER_NOT_FOUND", `No bill found for meter ${meterId}`);
         }
-        return sendJson(res, 200, { meterNumber, amountEGP: centsToAmount(cents) });
+        return sendJson(res, 200, { meterId, amountPiasters });
     }
 
-    // Handles POST /payments — pay a bill. Validates meter and amount,
-    // dedupes by paymentReference, and stores the outcome for re-query.
-    async function handlePayment(req, res) {
-        const body = await readJsonBody(req);
+    // Handles POST /v2/payments — pay a bill. Validates, dedupes by payRef.
+    async function handlePayment(req, res, rawBody) {
+        let body;
+        try {
+            body = JSON.parse(rawBody);
+        } catch {
+            body = null;
+        }
         if (body === null || typeof body !== "object" || Array.isArray(body)) {
             return sendError(res, 400, "VALIDATION_ERROR", "Request body must be a JSON object");
         }
-        const { paymentReference, meterNumber, amountEGP } = body;
-        if (typeof paymentReference !== "string" || paymentReference.trim() === "") {
-            return sendError(res, 400, "VALIDATION_ERROR", "paymentReference must be a non-empty string");
+        const { payRef, meterId, amountPiasters } = body;
+        if (typeof payRef !== "string" || payRef.trim() === "") {
+            return sendError(res, 400, "VALIDATION_ERROR", "payRef must be a non-empty string");
         }
-        if (typeof meterNumber !== "string" || meterNumber.trim() === "") {
-            return sendError(res, 400, "VALIDATION_ERROR", "meterNumber must be a non-empty string");
+        if (typeof meterId !== "string" || meterId.trim() === "") {
+            return sendError(res, 400, "VALIDATION_ERROR", "meterId must be a non-empty string");
         }
-        const amountCents = amountToCents(amountEGP);
-        if (amountCents === null) {
-            return sendError(
-                res,
-                400,
-                "VALIDATION_ERROR",
-                "amountEGP must be a decimal string with at most two decimal places"
-            );
+        if (!Number.isSafeInteger(amountPiasters) || amountPiasters < 0) {
+            return sendError(res, 400, "VALIDATION_ERROR", "amountPiasters must be a non-negative integer");
         }
 
-        const existing = payments.get(paymentReference);
+        const existing = payments.get(payRef);
         if (existing) {
-            if (existing.meterNumber !== meterNumber || existing.amountCents !== amountCents) {
+            if (existing.meterId !== meterId || existing.amountPiasters !== amountPiasters) {
                 return sendError(
                     res,
                     409,
                     "PAYMENT_REFERENCE_CONFLICT",
-                    `paymentReference ${paymentReference} was already used with different payment data`
+                    `payRef ${payRef} was already used with different payment data`
                 );
             }
             if (!existing.settled) {
-                return sendJson(
-                    res,
-                    202,
-                    processingBody(paymentReference, existing.meterNumber, existing.amountCents)
-                );
+                return sendJson(res, 202, processingBody(payRef, existing.meterId, existing.amountPiasters));
             }
             return sendJson(res, 200, existing.responseBody);
         }
@@ -225,14 +227,11 @@ function createElectroCoMock(options = {}) {
         }
 
         if (mode === "delay") {
-            // Record the payment first, settle it after the delay, and
-            // only then respond — so a client timeout never loses it and
-            // duplicates (handled above) never execute it twice.
-            const record = { meterNumber, amountCents, responseBody: null, settled: false };
-            payments.set(paymentReference, record);
+            const record = { meterId, amountPiasters, responseBody: null, settled: false };
+            payments.set(payRef, record);
             const timer = setTimeout(() => {
                 timers.delete(timer);
-                record.responseBody = buildPaymentResult(paymentReference, meterNumber, amountCents);
+                record.responseBody = buildPaymentResult(payRef, meterId, amountPiasters);
                 record.settled = true;
                 if (!res.destroyed && !res.writableEnded) {
                     try {
@@ -247,34 +246,25 @@ function createElectroCoMock(options = {}) {
             return undefined;
         }
 
-        const responseBody = buildPaymentResult(paymentReference, meterNumber, amountCents);
-        payments.set(paymentReference, { meterNumber, amountCents, responseBody, settled: true });
+        const responseBody = buildPaymentResult(payRef, meterId, amountPiasters);
+        payments.set(payRef, { meterId, amountPiasters, responseBody, settled: true });
         return sendJson(res, 200, responseBody);
     }
 
-    // Handles GET /payments/:paymentReference — stored payment lookup.
-    function handlePaymentLookup(res, paymentReference) {
+    // Handles GET /v2/payments/:payRef — stored payment lookup.
+    function handlePaymentLookup(res, payRef) {
         if (mode === "malformed") {
             return sendMalformed(res);
         }
         if (mode === "http500") {
             return sendServerError(res);
         }
-        const existing = payments.get(paymentReference);
+        const existing = payments.get(payRef);
         if (existing && !existing.settled) {
-            return sendJson(
-                res,
-                202,
-                processingBody(paymentReference, existing.meterNumber, existing.amountCents)
-            );
+            return sendJson(res, 202, processingBody(payRef, existing.meterId, existing.amountPiasters));
         }
         if (!existing) {
-            return sendError(
-                res,
-                404,
-                "PAYMENT_NOT_FOUND",
-                `No payment recorded for reference ${paymentReference}`
-            );
+            return sendError(res, 404, "PAYMENT_NOT_FOUND", `No payment recorded for reference ${payRef}`);
         }
         return sendJson(res, 200, existing.responseBody);
     }
@@ -290,18 +280,39 @@ function createElectroCoMock(options = {}) {
             }
 
             if (req.method === "GET" && segments.length === 1 && segments[0] === "health") {
-                return sendJson(res, 200, { status: "ok", service: "ElectroCo (mock)" });
+                return sendJson(res, 200, { status: "ok", service: "ElectroCo (mock v2)" });
             }
-            if (req.method === "GET" && segments.length === 2 && segments[0] === "bills") {
-                return handleInquiry(res, segments[1]);
+
+            const isV2Route =
+                (req.method === "GET" && segments.length === 3 && segments[0] === "v2" && segments[1] === "bills") ||
+                (req.method === "POST" && segments.length === 2 && segments[0] === "v2" && segments[1] === "payments") ||
+                (req.method === "GET" && segments.length === 3 && segments[0] === "v2" && segments[1] === "payments");
+
+            if (!isV2Route) {
+                return sendError(res, 404, "NOT_FOUND", `No route for ${req.method} ${pathname}`);
             }
-            if (req.method === "POST" && segments.length === 1 && segments[0] === "payments") {
-                return await handlePayment(req, res);
+
+            const rawBody = req.method === "POST" ? await readRawBody(req) : "";
+            const authError = verifyRequest({
+                req,
+                method: req.method,
+                path: pathname,
+                rawBody,
+                apiKey,
+                secret: signingSecret,
+                nowSeconds
+            });
+            if (authError) {
+                return sendError(res, authError.status, authError.code, authError.message);
             }
-            if (req.method === "GET" && segments.length === 2 && segments[0] === "payments") {
-                return handlePaymentLookup(res, segments[1]);
+
+            if (req.method === "GET" && segments[1] === "bills") {
+                return handleInquiry(res, segments[2]);
             }
-            return sendError(res, 404, "NOT_FOUND", `No route for ${req.method} ${pathname}`);
+            if (req.method === "POST") {
+                return await handlePayment(req, res, rawBody);
+            }
+            return handlePaymentLookup(res, segments[2]);
         } catch {
             if (!res.headersSent) {
                 return sendError(res, 500, "INTERNAL_ERROR", "Internal server error");
@@ -321,13 +332,18 @@ function createElectroCoMock(options = {}) {
     return server;
 }
 
-// Standalone execution: PORT and ELECTROCO_MOCK_MODE from the environment.
+// Standalone execution: PORT, ELECTROCO_MOCK_MODE, ELECTROCO_API_KEY,
+// ELECTROCO_SIGNING_SECRET from the environment.
 if (require.main === module) {
     const port = Number(process.env.PORT) || 9101;
     const mode = process.env.ELECTROCO_MOCK_MODE || "normal";
-    const server = createElectroCoMock({ mode });
+    const server = createElectroCoMock({
+        mode,
+        apiKey: process.env.ELECTROCO_API_KEY || "paylink-dev",
+        signingSecret: process.env.ELECTROCO_SIGNING_SECRET || "electroco-dev-secret"
+    });
     server.listen(port, () => {
-        console.log(`ElectroCo mock (${mode} mode) listening on port ${port}`);
+        console.log(`ElectroCo v2 mock (${mode} mode) listening on port ${port}`);
     });
 }
 
