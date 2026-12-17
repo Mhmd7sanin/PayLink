@@ -1,5 +1,6 @@
 const accounts = require("../../accounts");
-const { parseEGP, addEGP } = require("../../../domain/money");
+const fees = require("../../fees");
+const { parseEGP, addEGP, formatEGP } = require("../../../domain/money");
 const repository = require("../payments.repository");
 const { toPaymentDto } = require("../dto");
 const { paymentsError, withTransaction } = require("../errors");
@@ -17,23 +18,11 @@ const {
     propagateInquiryError
 } = require("../shared");
 
-// Fraud boundary call: real service when available, stub otherwise.
-async function checkFraudWithStub({ account, billAmountEGP }, deps = {}) {
-    if (deps.evaluateFraud) {
-        return deps.evaluateFraud({ account, billAmountEGP });
-    }
-    try {
-        const fraudModule = require("../../fraud");
-        if (fraudModule && typeof fraudModule.evaluateFraud === "function") {
-            return fraudModule.evaluateFraud({ account, billAmountEGP });
-        }
-    } catch {
-        // Fraud service not merged yet — fall through to the stub.
-    }
-    return evaluateFraud({ account, billAmountEGP });
-}
-
 // Pays a bill: idempotency → INITIATED → fraud → hold → FUNDS_HELD → SENT → biller.
+// Fraud is evaluated through the payments-facing adapter (fraud.stub.js),
+// which delegates to the real Fraud service with full context: customer
+// account, active Fees policy, this customer's daily/velocity metrics
+// (computed in Tx1 below), and one captured evaluation timestamp.
 async function payBill({ customerAccountId, agentAccountId = null, inquiryId, idempotencyKey } = {}, deps = {}) {
     if (!inquiryId) {
         throw paymentsError(400, "VALIDATION_ERROR", "inquiryId is required");
@@ -84,16 +73,32 @@ async function payBill({ customerAccountId, agentAccountId = null, inquiryId, id
     const total = addEGP(billAmount, serviceFee);
     const paymentReference = generatePaymentReference(deps.now || new Date());
 
-    // Tx 1: create INITIATED → fraud (stub) → hold → FUNDS_HELD.
+    // Active limit policy snapshot for this attempt (Fees public API; a
+    // missing policy surfaces as its 500 before anything is persisted).
+    const limitPolicy = await fees.getActivePaymentLimitPolicy();
+
+    // Tx 1: lock customer → INITIATED → metrics → fraud → hold → FUNDS_HELD.
+    // A fraud rejection returns a sentinel instead of throwing, so the
+    // transaction COMMITS the REJECTED history (and any velocity block)
+    // before the 422 error is thrown below.
     let paymentRow;
+    let fraudRejection = null;
     try {
-        paymentRow = await withTransaction(async (client) => {
+        const txOutcome = await withTransaction(async (client) => {
+            // Serialize this customer's fraud decisions first: concurrent
+            // attempts must not read metrics missing each other's rows.
+            await repository.acquireCustomerPaymentLock(client, customerAccountId);
+
+            const now = deps.now || new Date();
+            const freshCustomer = await accounts.getAccountById(customerAccountId, client);
+
             let row = await repository.insertPayment(client, {
                 inquiryId,
                 customerAccountId,
                 agentAccountId,
                 walletId: wallet.wallet_id,
                 serviceId: inquiryRow.service_id,
+                limitPolicyId: limitPolicy.limitPolicyId,
                 paymentReference,
                 idempotencyKey,
                 billAmountEGP: billAmount,
@@ -110,16 +115,43 @@ async function payBill({ customerAccountId, agentAccountId = null, inquiryId, id
                 reason: "Payment created"
             });
 
-            const fraudResult = await checkFraudWithStub({ account: customer, billAmountEGP: billAmount }, deps);
+            const dailyPaidAmountEGP = await repository.getDailyPaidBillAmount(client, {
+                customerAccountId,
+                currentPaymentId: row.payment_id,
+                now
+            });
+            const priorAttempts = await repository.countPaymentAttemptsInWindow(client, {
+                customerAccountId,
+                currentPaymentId: row.payment_id,
+                now,
+                windowSeconds: limitPolicy.velocityWindowSeconds
+            });
+
+            const fraudResult = await evaluateFraud({
+                account: freshCustomer,
+                billAmountEGP: formatEGP(billAmount),
+                limitPolicy,
+                dailyPaidAmountEGP,
+                // Prior attempts in the window plus this INITIATED attempt.
+                paymentsLastMinute: priorAttempts + 1,
+                now
+            });
+
             if (!fraudResult.allowed) {
                 row = await transitionInTx(client, row, "REJECTED", {
                     actorAccountId: customerAccountId,
                     reason: fraudResult.reason,
                     eventType: "REJECTED"
                 });
-                const rejectedError = paymentsError(422, fraudResult.code || "FRAUD_REJECTED", fraudResult.reason);
-                rejectedError.payment = toPaymentDto(row);
-                throw rejectedError;
+                if (fraudResult.code === "VELOCITY_LIMIT_EXCEEDED" && fraudResult.blockedUntil) {
+                    await accounts.applyTemporaryBlock(client, {
+                        accountId: customerAccountId,
+                        blockedUntil: fraudResult.blockedUntil,
+                        reason: fraudResult.reason,
+                        paymentId: row.payment_id
+                    });
+                }
+                return { rejectedRow: row, fraudResult };
             }
 
             await accounts.holdFunds(client, {
@@ -128,11 +160,18 @@ async function payBill({ customerAccountId, agentAccountId = null, inquiryId, id
                 totalEGP: total
             });
 
-            return transitionInTx(client, row, "FUNDS_HELD", {
+            const heldRow = await transitionInTx(client, row, "FUNDS_HELD", {
                 actorAccountId: customerAccountId,
                 eventType: "FUNDS_HELD"
             });
+            return { paymentRow: heldRow };
         });
+
+        if (txOutcome.rejectedRow) {
+            fraudRejection = txOutcome;
+        } else {
+            paymentRow = txOutcome.paymentRow;
+        }
     } catch (error) {
         // Idempotency race: another request with the same key won — replay it.
         if (error && (error.code === "23505" || error.constraint?.includes("idempotency"))) {
@@ -146,6 +185,15 @@ async function payBill({ customerAccountId, agentAccountId = null, inquiryId, id
             }
         }
         throw error;
+    }
+
+    // Fraud rejection committed above (REJECTED + events/audit + any
+    // velocity block); surface the API error only after the commit.
+    if (fraudRejection) {
+        const { fraudResult } = fraudRejection;
+        const rejectedError = paymentsError(422, fraudResult.code || "FRAUD_REJECTED", fraudResult.reason);
+        rejectedError.payment = toPaymentDto(fraudRejection.rejectedRow);
+        throw rejectedError;
     }
 
     // Tx 2: mark SENT_TO_BILLER before calling out (crash-safe state).

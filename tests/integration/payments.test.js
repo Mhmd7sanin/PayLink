@@ -300,3 +300,310 @@ test("support can trace payment history; customers cannot", async () => {
     assert.ok(history.body.events.length >= 4);
     assert.equal(history.body.events.at(-1).newStatus, "COMPLETED");
 });
+
+// ---- Fraud integration (real Fraud service via the payments adapter) ----
+
+const TOPUP_SERVICE_ID = "20000000-0000-4000-8000-000000000003";
+const SEEDED_POLICY_ID = "90000000-0000-4000-8000-000000000001";
+
+async function walletIdFor(accountId) {
+    const row = await testPool.query("SELECT wallet_id FROM wallet WHERE account_id = $1", [accountId]);
+    return row.rows[0].wallet_id;
+}
+
+// Seeds prior payment rows directly (distinct payment_ids/references) so
+// metric windows are deterministic without sleeping.
+async function seedPriorPayments(customerAccountId, walletId, rows) {
+    const ids = [];
+    for (const row of rows) {
+        const total = (Number(row.amount) + 2.5).toFixed(2);
+        const inserted = await testPool.query(
+            `INSERT INTO payment
+                 (customer_account_id, wallet_id, service_id, payment_reference,
+                  bill_amount, service_fee, total_amount, status, created_at)
+             VALUES ($1, $2, $3, $4, $5, '2.50', $6, $7, $8)
+             RETURNING payment_id`,
+            [
+                customerAccountId,
+                walletId,
+                ELECTRO_SERVICE_ID,
+                `PAY-SEED-${crypto.randomUUID().slice(0, 8)}`,
+                row.amount,
+                total,
+                row.status,
+                row.createdAt || new Date()
+            ]
+        );
+        ids.push(inserted.rows[0].payment_id);
+    }
+    return ids;
+}
+
+async function electroInquiry(customer) {
+    const inquiry = await request(app)
+        .post("/inquiries")
+        .set(auth(customer))
+        .send({ serviceId: ELECTRO_SERVICE_ID, input: { meter_number: "123456789" } })
+        .expect(201);
+    return inquiry.body;
+}
+
+async function topupInquiry(customer, amountEGP) {
+    const inquiry = await request(app)
+        .post("/inquiries")
+        .set(auth(customer))
+        .send({
+            serviceId: TOPUP_SERVICE_ID,
+            input: { phone_number: "01000000000" },
+            amountEGP
+        })
+        .expect(201);
+    return inquiry.body;
+}
+
+function payRequest(customer, inquiryId, idempotencyKey = crypto.randomUUID()) {
+    return request(app)
+        .post("/payments")
+        .set(auth(customer))
+        .set("Idempotency-Key", idempotencyKey)
+        .send({ inquiryId });
+}
+
+async function paymentsFor(accountId) {
+    const result = await testPool.query(
+        "SELECT payment_id, payment_reference, status, limit_policy_id FROM payment WHERE customer_account_id = $1 ORDER BY created_at, payment_id",
+        [accountId]
+    );
+    return result.rows;
+}
+
+test("repository daily metric: eligible statuses, Africa/Cairo day, excludes current", async () => {
+    const repository = require("../../src/modules/payments/payments.repository");
+    const customer = await fundedCustomer("100000.00");
+    const accountId = customer.account.accountId;
+    const walletId = await walletIdFor(accountId);
+
+    // 10:00Z == 12:00 Africa/Cairo; the Cairo day starts 22:00Z the day before.
+    const now = new Date("2026-12-10T10:00:00.000Z");
+    const ids = await seedPriorPayments(accountId, walletId, [
+        { amount: "100.00", status: "FUNDS_HELD", createdAt: new Date("2026-12-09T22:00:00.000Z") },
+        { amount: "200.00", status: "SENT_TO_BILLER", createdAt: now },
+        { amount: "400.00", status: "COMPLETED", createdAt: now },
+        { amount: "800.00", status: "UNKNOWN", createdAt: now },
+        { amount: "1600.00", status: "INITIATED", createdAt: now },
+        { amount: "3200.00", status: "REJECTED", createdAt: now },
+        { amount: "6400.00", status: "FAILED", createdAt: now },
+        { amount: "12800.00", status: "REFUNDED", createdAt: now },
+        { amount: "9999.00", status: "COMPLETED", createdAt: new Date("2026-12-09T21:59:59.000Z") },
+        { amount: "7777.00", status: "COMPLETED", createdAt: now }
+    ]);
+
+    const daily = await repository.getDailyPaidBillAmount(testPool, {
+        customerAccountId: accountId,
+        currentPaymentId: ids.at(-1),
+        now
+    });
+
+    assert.equal(daily, "1500.00");
+});
+
+test("repository velocity metric: window boundaries, all statuses, current excluded", async () => {
+    const repository = require("../../src/modules/payments/payments.repository");
+    const customer = await fundedCustomer("100000.00");
+    const accountId = customer.account.accountId;
+    const walletId = await walletIdFor(accountId);
+
+    const now = new Date("2026-12-10T10:00:00.000Z");
+    const ids = await seedPriorPayments(accountId, walletId, [
+        { amount: "10.00", status: "COMPLETED", createdAt: new Date(now.getTime() - 59000) },
+        { amount: "10.00", status: "REJECTED", createdAt: now },
+        { amount: "10.00", status: "COMPLETED", createdAt: new Date(now.getTime() - 60000) },
+        { amount: "10.00", status: "COMPLETED", createdAt: new Date(now.getTime() - 61000) },
+        { amount: "10.00", status: "COMPLETED", createdAt: new Date(now.getTime() + 10000) },
+        { amount: "10.00", status: "COMPLETED", createdAt: now }
+    ]);
+
+    const prior = await repository.countPaymentAttemptsInWindow(testPool, {
+        customerAccountId: accountId,
+        currentPaymentId: ids.at(-1),
+        now,
+        windowSeconds: 60
+    });
+
+    assert.equal(prior, 2);
+    assert.equal(Number.isSafeInteger(prior), true);
+});
+
+test("customer payment advisory lock acquires inside a transaction", async () => {
+    const repository = require("../../src/modules/payments/payments.repository");
+    const customer = await fundedCustomer();
+    const client = await testPool.connect();
+
+    try {
+        await client.query("BEGIN");
+        await repository.acquireCustomerPaymentLock(client, customer.account.accountId);
+        await client.query("COMMIT");
+    } finally {
+        client.release();
+    }
+});
+
+test("fraud blocked account: 422 ACCOUNT_BLOCKED, rejection persisted, no hold, policy id stored", async () => {
+    const customer = await fundedCustomer("1000.00");
+    const accountId = customer.account.accountId;
+    await testPool.query("UPDATE account SET account_status = 'BLOCKED' WHERE account_id = $1", [accountId]);
+
+    const inquiry = await electroInquiry(customer);
+    const payment = await payRequest(customer, inquiry.inquiryId).expect(422);
+
+    assert.equal(payment.body.error.code, "ACCOUNT_BLOCKED");
+
+    const rows = await paymentsFor(accountId);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].status, "REJECTED");
+    assert.equal(rows[0].limit_policy_id, SEEDED_POLICY_ID);
+
+    const events = await testPool.query(
+        "SELECT new_status FROM payment_event WHERE payment_id = $1 ORDER BY occurred_at, event_id",
+        [rows[0].payment_id]
+    );
+    assert.deepEqual(events.rows.map((r) => r.new_status), ["INITIATED", "REJECTED"]);
+
+    const audit = await testPool.query(
+        "SELECT count(*)::int AS n FROM audit_log WHERE payment_id = $1 AND action = 'PAYMENT_REJECTED'",
+        [rows[0].payment_id]
+    );
+    assert.equal(audit.rows[0].n, 1);
+
+    const holds = await testPool.query("SELECT count(*)::int AS n FROM ledger_entry WHERE entry_type = 'HOLD'");
+    assert.equal(holds.rows[0].n, 0);
+});
+
+test("fraud single-payment minimum and maximum rejections are persisted", async () => {
+    const below = await fundedCustomer("1000.00");
+    const belowInquiry = await topupInquiry(below, "4.99");
+    const belowResponse = await payRequest(below, belowInquiry.inquiryId).expect(422);
+    assert.equal(belowResponse.body.error.code, "BELOW_MINIMUM_SINGLE_PAYMENT");
+    assert.equal((await paymentsFor(below.account.accountId)).at(-1).status, "REJECTED");
+
+    const above = await fundedCustomer("50000.00");
+    const aboveInquiry = await topupInquiry(above, "10000.01");
+    const aboveResponse = await payRequest(above, aboveInquiry.inquiryId).expect(422);
+    assert.equal(aboveResponse.body.error.code, "ABOVE_MAXIMUM_SINGLE_PAYMENT");
+    assert.equal((await paymentsFor(above.account.accountId)).at(-1).status, "REJECTED");
+});
+
+test("fraud daily limit: exactly at the limit passes, one piastre over is persisted as REJECTED", async () => {
+    const atLimit = await fundedCustomer("100000.00");
+    await seedPriorPayments(atLimit.account.accountId, await walletIdFor(atLimit.account.accountId), [
+        { amount: "4650.00", status: "COMPLETED" }
+    ]);
+    const atInquiry = await electroInquiry(atLimit);
+    const atResponse = await payRequest(atLimit, atInquiry.inquiryId).expect(201);
+    assert.equal(atResponse.body.status, "COMPLETED");
+    assert.equal((await paymentsFor(atLimit.account.accountId)).at(-1).limit_policy_id, SEEDED_POLICY_ID);
+
+    const over = await fundedCustomer("100000.00");
+    await seedPriorPayments(over.account.accountId, await walletIdFor(over.account.accountId), [
+        { amount: "4650.01", status: "COMPLETED" }
+    ]);
+    const overInquiry = await electroInquiry(over);
+    const overResponse = await payRequest(over, overInquiry.inquiryId).expect(422);
+    assert.equal(overResponse.body.error.code, "DAILY_LIMIT_EXCEEDED");
+    assert.equal((await paymentsFor(over.account.accountId)).at(-1).status, "REJECTED");
+});
+
+test("fraud velocity: fifth attempt passes, sixth is rejected, blocked, replay-safe, then expires", async () => {
+    const customer = await fundedCustomer("100000.00");
+    const accountId = customer.account.accountId;
+    const walletId = await walletIdFor(accountId);
+
+    // Fifth attempt (4 prior + current) is allowed.
+    await seedPriorPayments(accountId, walletId, [
+        { amount: "10.00", status: "COMPLETED" },
+        { amount: "10.00", status: "COMPLETED" },
+        { amount: "10.00", status: "COMPLETED" },
+        { amount: "10.00", status: "COMPLETED" }
+    ]);
+    const fifthInquiry = await electroInquiry(customer);
+    const fifth = await payRequest(customer, fifthInquiry.inquiryId).expect(201);
+    assert.equal(fifth.body.status, "COMPLETED");
+
+    // Sixth attempt (5 prior + current) exceeds maxPaymentsInWindow=5.
+    const sixthInquiry = await electroInquiry(customer);
+    const sixthKey = crypto.randomUUID();
+    const beforeSixthCount = (await paymentsFor(accountId)).length;
+    const sixth = await payRequest(customer, sixthInquiry.inquiryId, sixthKey).expect(422);
+    assert.equal(sixth.body.error.code, "VELOCITY_LIMIT_EXCEEDED");
+
+    const afterSixth = await paymentsFor(accountId);
+    assert.equal(afterSixth.length, beforeSixthCount + 1);
+    const rejected = afterSixth.at(-1);
+    assert.equal(rejected.status, "REJECTED");
+
+    const accountRow = await testPool.query(
+        "SELECT account_status, blocked_until FROM account WHERE account_id = $1",
+        [accountId]
+    );
+    assert.equal(accountRow.rows[0].account_status, "ACTIVE");
+    const blockedUntil = new Date(accountRow.rows[0].blocked_until);
+    const minutesAhead = (blockedUntil.getTime() - Date.now()) / 60000;
+    assert.ok(minutesAhead > 9 && minutesAhead < 11, `blocked_until ~10m ahead, got ${minutesAhead}m`);
+
+    const blockAudit = await testPool.query(
+        "SELECT actor_account_id FROM audit_log WHERE action = 'ACCOUNT_TEMPORARILY_BLOCKED' AND payment_id = $1",
+        [rejected.payment_id]
+    );
+    assert.equal(blockAudit.rows.length, 1);
+    assert.equal(blockAudit.rows[0].actor_account_id, null);
+
+    // Idempotent replay of the rejected attempt: same payment, no new attempt.
+    const replay = await payRequest(customer, sixthInquiry.inquiryId, sixthKey).expect(200);
+    assert.equal(replay.body.status, "REJECTED");
+    assert.equal(replay.body.paymentId, rejected.payment_id);
+    assert.equal((await paymentsFor(accountId)).length, afterSixth.length);
+
+    // Next attempt while the temporary block is active -> ACCOUNT_BLOCKED.
+    const seventhInquiry = await electroInquiry(customer);
+    const seventh = await payRequest(customer, seventhInquiry.inquiryId).expect(422);
+    assert.equal(seventh.body.error.code, "ACCOUNT_BLOCKED");
+
+    // After expiry (and attempts aged out of the window) payment succeeds again.
+    await testPool.query("UPDATE account SET blocked_until = now() - interval '1 second' WHERE account_id = $1", [accountId]);
+    await testPool.query("UPDATE payment SET created_at = now() - interval '120 seconds' WHERE customer_account_id = $1", [accountId]);
+    const afterExpiryInquiry = await electroInquiry(customer);
+    const afterExpiry = await payRequest(customer, afterExpiryInquiry.inquiryId).expect(201);
+    assert.equal(afterExpiry.body.status, "COMPLETED");
+});
+
+test("concurrent attempts from one customer cannot bypass velocity limits", async () => {
+    const customer = await fundedCustomer("100000.00");
+    const accountId = customer.account.accountId;
+
+    const inquiries = [];
+    for (let i = 0; i < 7; i += 1) {
+        inquiries.push(await electroInquiry(customer));
+    }
+
+    const results = await Promise.all(
+        inquiries.map((inquiry) => payRequest(customer, inquiry.inquiryId))
+    );
+
+    const succeeded = results.filter((r) => r.status === 201);
+    const rejected = results.filter((r) => r.status === 422);
+    assert.equal(succeeded.length, 5);
+    assert.equal(rejected.length, 2);
+    assert.deepEqual(
+        rejected.map((r) => r.body.error.code).sort(),
+        ["ACCOUNT_BLOCKED", "VELOCITY_LIMIT_EXCEEDED"]
+    );
+
+    const rows = await paymentsFor(accountId);
+    assert.equal(rows.length, 7);
+    assert.equal(rows.filter((r) => r.status === "COMPLETED").length, 5);
+    assert.equal(rows.filter((r) => r.status === "REJECTED").length, 2);
+
+    const balance = await request(app).get("/wallets/me/balance").set(auth(customer)).expect(200);
+    assert.equal(balance.body.availableEGP, "98237.50"); // 100000 - 5 * 352.50
+    assert.equal(balance.body.heldEGP, "0.00");
+});

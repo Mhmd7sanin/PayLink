@@ -49,7 +49,8 @@ Money representation depends on the boundary (see `src/domain/money.js`): pure/i
 ```js
 // accounts
 registerUser({ fullName, phone, password, role })            -> Account
-getAccountById(accountId)                                      -> Account (accountStatus, verificationLevel null for non-customers, blockedUntil ISO string | null)
+getAccountById(accountId, client?)                             -> Account (accountStatus, verificationLevel null for non-customers, blockedUntil ISO string | null; optional client reads inside the caller's transaction)
+applyTemporaryBlock(client, { accountId, blockedUntil, reason, paymentId }) -> Account (tx-aware fraud velocity block: sets blocked_until only, preserves ACTIVE status, never overwrites a longer block, audited as system actor)
 verifyUser(accountId)                                          -> Account (BASIC -> VERIFIED)
 blockAccount(actorAccountId, accountId, reason)                -> Account
 unblockAccount(actorAccountId, accountId, reason)              -> Account

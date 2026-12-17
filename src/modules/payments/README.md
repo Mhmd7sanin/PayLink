@@ -22,13 +22,17 @@ Unknown retries (1/5/15 min); TopUpNet callbacks; support lookup/history.
 
 **Key rules:** only `domain/paymentState` transitions; hold before biller call; `UNKNOWN` never auto-refunded; duplicate idempotency keys and duplicate callback `externalEventId`s return the original result without re-charging; event+audit written in the same transaction as each state change; events publish **after** commit (publisher.js, best-effort); payment reference is generated server-side (`PAY-YYYYMMDD-XXXXXXXX`).
 
-**Fraud boundary (Sama swap point):** `fraud.stub.js` implements the frozen
-`evaluateFraud({account, billAmountEGP, dailyPaidAmountEGP?, paymentsLastMinute?, limitPolicy?, now?})`
-contract over the pure domain chain + active fee policy (daily/velocity counters
-zero-filled until the real service loads them). When `src/modules/fraud`
-exports its own `evaluateFraud`, `payments.service.js` prefers it automatically
-(`checkFraudWithStub`) — delete/retire the stub then; no Payments logic changes.
+**Fraud boundary:** `fraud.stub.js` is a thin adapter delegating to the real
+Fraud service (`src/modules/fraud/index.js` → `evaluateFraud`); it only
+supplies the active Fees policy when the caller omits one — policy mapping
+and validation live in Fraud. `pay/pay.service.js` evaluates fraud inside
+Tx1 after a per-customer advisory lock, with metrics from the payments
+repository (daily: eligible previous bill amounts today in Africa/Cairo,
+excluding the current payment; velocity: attempts in the policy window
+including the current INITIATED attempt) and one captured `now`. A fraud
+rejection commits its REJECTED history (and velocity temp block via
+Accounts `applyTemporaryBlock`) before the 422 is thrown.
 
 **API:** `POST /inquiries` (201) · `POST /payments` (+ `Idempotency-Key`; 200 replay/failed, 201 completed, 202 unknown) · `GET /payments/{ref}` (owner/support) · `GET /payments/{ref}/history` (support/admin) · `POST /callbacks/top-up-net` (`X-TopUpNet-Secret`).
 
-**Tests:** `tests/integration/payments.test.js` (inquiry/pay/idempotency/refusal/commission/roles) · `tests/hard-cases/01-…` (duplicate), `02-…` (timeout→UNKNOWN), `03-…` (AquaCo refusal→refund), `06-…` (double callback). HTTP-level #4 lands when fraud service merges (velocity/daily counters become real).
+**Tests:** `tests/integration/payments.test.js` (inquiry/pay/idempotency/refusal/commission/roles + real-Fraud scenarios: blocked/min/max/daily/velocity/temp-block/expiry/replay/concurrency) · `tests/hard-cases/04-…` (concurrent wallet holds).

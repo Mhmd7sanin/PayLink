@@ -78,6 +78,18 @@ async function setAccountStatus(client, accountId, status, blockedUntil) {
     return findAccountById(accountId, client);
 }
 
+// Sets only blocked_until (a temporary block), preserving account_status.
+// An existing later blocked_until is never overwritten by an earlier one.
+// Returns the account row (re-read inside the caller's transaction).
+async function setBlockedUntil(client, accountId, blockedUntil) {
+    await db(client).query(
+        `UPDATE account SET blocked_until = $2
+         WHERE account_id = $1 AND (blocked_until IS NULL OR blocked_until < $2)`,
+        [accountId, blockedUntil]
+    );
+    return findAccountById(accountId, client);
+}
+
 module.exports = {
     createUser,
     createAccount,
@@ -85,5 +97,6 @@ module.exports = {
     findAccountByPhone,
     findAccountById,
     updateVerification,
-    setAccountStatus
+    setAccountStatus,
+    setBlockedUntil
 };
