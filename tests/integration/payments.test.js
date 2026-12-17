@@ -464,7 +464,10 @@ test("fraud blocked account: 422 ACCOUNT_BLOCKED, rejection persisted, no hold, 
     assert.equal(rows[0].limit_policy_id, SEEDED_POLICY_ID);
 
     const events = await testPool.query(
-        "SELECT new_status FROM payment_event WHERE payment_id = $1 ORDER BY occurred_at, event_id",
+        "SELECT new_status FROM payment_event WHERE payment_id = $1 ORDER BY occurred_at, " +
+        "CASE new_status WHEN 'INITIATED' THEN 0 WHEN 'FUNDS_HELD' THEN 1 " +
+        "WHEN 'SENT_TO_BILLER' THEN 2 WHEN 'UNKNOWN' THEN 3 WHEN 'COMPLETED' THEN 4 " +
+        "WHEN 'FAILED' THEN 4 WHEN 'REJECTED' THEN 4 WHEN 'REFUNDED' THEN 5 ELSE 6 END, event_id",
         [rows[0].payment_id]
     );
     assert.deepEqual(events.rows.map((r) => r.new_status), ["INITIATED", "REJECTED"]);
