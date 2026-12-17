@@ -7,7 +7,7 @@ const { paymentsError } = require("../errors");
 const { transitionInTx } = require("./transitions");
 
 // Completes a payment in tx: FUNDS_HELD→COMPLETED via capture (+commission).
-async function completeInTx(client, paymentRow, { billerReference = null, actorAccountId = null } = {}) {
+async function completeInTx(client, paymentRow, { billerReference = null, actorAccountId = null, externalEventId = null } = {}) {
     const payment = toPaymentDto(paymentRow);
     assertTransition(payment.status, "COMPLETED");
 
@@ -51,7 +51,8 @@ async function completeInTx(client, paymentRow, { billerReference = null, actorA
     return transitionInTx(client, paymentRow, "COMPLETED", {
         actorAccountId,
         billerReference,
-        eventType: "COMPLETED"
+        eventType: "COMPLETED",
+        externalEventId
     });
 }
 
