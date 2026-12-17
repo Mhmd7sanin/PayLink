@@ -28,3 +28,6 @@ build/
 # Vendored design-taste-frontend skill bundle (local-only tooling, not tracked;
 # the rest of .agent/ is tracked)
 .agent/skills/design-taste-frontend/
+
+# Locally-authored frontend skills (kept on this machine only)
+.agent/skills/admin-console-ui/

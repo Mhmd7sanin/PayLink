@@ -2,6 +2,10 @@ const globals = require("globals");
 
 module.exports = [
     {
+        // Vendored design-taste skill bundle (assets/scripts) is not project code.
+        ignores: [".agent/skills/**"]
+    },
+    {
         files: ["**/*.js"],
 
         languageOptions: {
