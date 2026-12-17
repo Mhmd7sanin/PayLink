@@ -24,3 +24,7 @@ Thumbs.db
 # Build output
 dist/
 build/
+
+# Vendored design-taste-frontend skill bundle (local-only tooling, not tracked;
+# the rest of .agent/ is tracked)
+.agent/skills/design-taste-frontend/
