@@ -107,10 +107,10 @@ Base URL: `http://localhost:3000` · Auth: `Authorization: Bearer <accessToken>`
 | Auth & accounts | `POST /auth/register`, `POST /auth/login`, `GET /accounts/me`, `POST /accounts/me/verify`, `POST /accounts/{id}/block`, `POST /accounts/{id}/unblock` |
 | Wallet | `GET /wallets/me/balance`, `GET /wallets/me/transactions`, `POST /wallets/me/topups`, `POST /wallets/{customerAccountId}/topups` (agent cash top-up) |
 | Catalog | `GET/POST /billers`, `PATCH /billers/{id}`, `POST /billers/{id}/disable`, `GET /billers/{id}/services`, `POST/GET/PATCH /services[/{id}]` |
-| Inquiries & payments | `POST /inquiries`, `POST /payments` (requires `Idempotency-Key` header), `GET /payments/{paymentReference}`, `GET /payments/{paymentReference}/history` (support/admin) |
+| Inquiries & payments | `POST /inquiries`, `POST /payments` (requires `Idempotency-Key` header), `GET /payments` (my payments), `GET /payments/{paymentReference}`, `GET /payments/{paymentReference}/history` |
 | Biller callback | `POST /callbacks/top-up-net` (header `X-TopUpNet-Secret`) |
 | Fees & limits (admin) | `GET/PATCH /admin/fee-rules`, `GET/PATCH /admin/payment-limits`, `GET/PATCH/POST /admin/promotions`, `GET /admin/reports/daily-summary` |
-| Admin reads | `GET /admin/wallets/{accountId}/transactions`, `GET /admin/payments/{paymentReference}/audit`, `GET /admin/notifications`, `GET /admin/reconciliation/batches`, `GET /admin/system/status` |
+| Admin reads | `GET /admin/customers` (role filter), `GET /admin/customers/{accountId}/profile`, `GET /admin/customers/{accountId}/payments`, `GET /admin/wallets/{accountId}/transactions`, `GET /admin/payments/{paymentReference}/audit`, `GET /admin/notifications`, `GET /admin/reconciliation/batches`, `GET /admin/system/status` |
 | Reconciliation | `POST /reconciliation/settlements`, `GET /reconciliation/reports/{reportId}` |
 
 ## How a payment works
