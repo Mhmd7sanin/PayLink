@@ -38,6 +38,28 @@ retried 3×, then marked undelivered).
   allows: a transactional outbox table + relay. This is documented here
   rather than hidden.
 
+## Update — reconciliation completion (2026-12-17)
+
+- `SettlementSubmitted` event added: envelope `{ name, payload }` on
+  `paylink.events` / routing key `SettlementSubmitted` / queue
+  `reconciliation.settlements`, payload = settlement submit shape including
+  a stable `submissionId`.
+- Two entrypoints into one service: the synchronous API
+  (`POST /reconciliation/settlements`, HTTP 201 + report — retained as the
+  manual/test trigger; it does not publish) and the reconciliation worker
+  consuming the event. The in-repository asynchronous producer is
+  `scripts/publish-settlement.js`; **no nightly scheduler is implemented** —
+  an external cron/gateway would invoke that CLI.
+- Idempotency supersedes the earlier duplicate-batch limitation for
+  reconciliation: `settlement_batch.submission_id` + partial unique index
+  (`one_batch_per_submission`, migration 007) with
+  `INSERT … ON CONFLICT DO NOTHING` returning the existing report. The
+  publisher stamps the id (explicit or deterministic content hash); the
+  worker preserves it, so redelivery after commit-before-ACK is safe.
+  The publish-after-commit loss window above still applies to payment
+  events; for settlements the loss mode is a producer-side publish failure
+  (CLI exits non-zero, nothing is persisted, safe to re-run).
+
 ## Consequences
 
 - **Availability:** broker/worker outages delay messages, not payments.

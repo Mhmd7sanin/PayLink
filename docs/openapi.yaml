@@ -366,9 +366,27 @@ components:
       type: object
       required: [billerReference, amountEGP]
       properties:
+        paymentReference:
+          type: string
+          nullable: true
+          description: >
+            Primary match key (Reconciliation Decision #1, Option B): entries
+            are matched to PayLink payments by paymentReference only, exact
+            string, with no fallback matching. Omit or null only to report a
+            MISSING_PAYMENT_REFERENCE discrepancy for support.
+          example: PAY-20261210-000001
         billerReference: { type: string }
         amountEGP: { $ref: '#/components/schemas/Money' }
-        paymentResult: { type: string, nullable: true }
+        paymentResult:
+          type: string
+          nullable: true
+          description: >
+            Biller-reported result code. Canonical successful values PAID,
+            SUCCESS, SUCCEEDED and COMPLETED (case-insensitive) reported for
+            a payment PayLink has FAILED produce a
+            PAID_AT_BILLER_MARKED_FAILED discrepancy; other values are stored
+            as reported and carry no paid-at-biller meaning.
+          example: PAID
     SettlementSubmitRequest:
       type: object
       required: [billerId, settlementDate, entries]
@@ -376,6 +394,17 @@ components:
         billerId: { $ref: '#/components/schemas/Uuid' }
         settlementDate: { type: string, format: date, example: "2026-12-10" }
         fileName: { type: string, nullable: true }
+        submissionId:
+          type: string
+          nullable: true
+          description: >
+            Stable idempotency identity for this submission. Repeating a
+            submission with the same submissionId returns the existing
+            report (same batch/report) instead of creating duplicates —
+            including after RabbitMQ redelivery on the worker path. When
+            omitted, a deterministic id is derived from the submission
+            content by the server/publisher.
+          example: settlement-electroco-2026-12-10
         entries:
           type: array
           items: { $ref: '#/components/schemas/SettlementEntryInput' }
@@ -385,6 +414,10 @@ components:
       properties:
         reportId: { $ref: '#/components/schemas/Uuid' }
         batchId: { $ref: '#/components/schemas/Uuid' }
+        submissionId:
+          anyOf: [{ type: string }, { type: 'null' }]
+          description: Idempotency identity of the originating submission.
+          example: settlement-electroco-2026-12-10
         reportDate: { type: string, format: date }
         status: { type: string, example: GENERATED }
         discrepancies:
@@ -398,6 +431,12 @@ components:
                 anyOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
               settlementEntryId:
                 anyOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
+              paymentReference:
+                anyOf: [{ type: string }, { type: 'null' }]
+                description: Referenced payment (from the payment when known, else from the settlement entry).
+                example: PAY-20261210-000001
+              billerReference:
+                anyOf: [{ type: string }, { type: 'null' }]
               discrepancyType: { type: string, example: PAID_AT_BILLER_MARKED_FAILED }
               expectedAmountEGP:
                 anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
@@ -473,6 +512,8 @@ components:
         settlementDate: { type: string, format: date }
         status: { type: string, example: PROCESSED }
         receivedAt: { type: string, format: date-time }
+        submissionId:
+          anyOf: [{ type: string }, { type: 'null' }]
         reportId:
           anyOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
         discrepancyCount: { type: integer, nullable: true }
@@ -1117,7 +1158,12 @@ paths:
     post:
       tags: [Reconciliation]
       operationId: submitSettlement
-      summary: Submit one biller daily settlement batch and run comparison
+      summary: Support/admin — submit one biller daily settlement batch and run comparison
+      description: >
+        Synchronous manual trigger (also reached asynchronously via the
+        SettlementSubmitted RabbitMQ event consumed by the reconciliation
+        worker). Batch, entries, report and discrepancies persist atomically;
+        discrepancies never rewrite payment states or move money.
       requestBody:
         required: true
         content:
@@ -1130,6 +1176,9 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ReconciliationReport' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /reconciliation/reports/{reportId}:
     get:
       tags: [Reconciliation]
@@ -1160,6 +1209,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/DailyBillerSummary' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
   /admin/wallets/{accountId}/transactions:
     get:
@@ -1233,6 +1284,7 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/SettlementBatchSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
   /admin/system/status:
     get:

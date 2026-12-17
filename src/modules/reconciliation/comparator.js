@@ -1,12 +1,25 @@
 const { parseEGP, formatEGP } = require("../../domain/money");
 const { validateStatus } = require("../../domain/paymentState");
 
-// Pure reconciliation comparison (Wave A). Matches settlement entries to
-// payments by paymentReference only, then validates the settlement amount
-// against the payment bill amount (never the total, which includes the
-// service fee) and, when the payment carries one, its billerReference.
+// Pure reconciliation comparison (Wave A + Hard Case #7). Matches
+// settlement entries to payments by paymentReference only (Decision #1,
+// Option B: exact string, no trimming/normalization/fallback), then
+// validates the settlement amount against the payment bill amount (never
+// the total, which includes the service fee) and, when the payment carries
+// one, its billerReference. A settlement result that reports the payment
+// as paid at the biller while PayLink has it FAILED is flagged
+// PAID_AT_BILLER_MARKED_FAILED for support (never auto-fixed here).
 // Performs no I/O and does not mutate its inputs. Invalid batches are
 // rejected with typed errors before any comparison produces a result.
+const SUCCESSFUL_PAYMENT_RESULTS = new Set(["PAID", "SUCCESS", "SUCCEEDED", "COMPLETED"]);
+
+// Canonical successful settlement-result codes. Only the result code is
+// case-normalized; references are identifiers and are never normalized.
+// Non-string or unrecognized results carry no paid-at-biller meaning.
+function isSuccessfulPaymentResult(paymentResult) {
+    return typeof paymentResult === "string" &&
+        SUCCESSFUL_PAYMENT_RESULTS.has(paymentResult.trim().toUpperCase());
+}
 function isRecord(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -174,7 +187,20 @@ function comparePayments(payments, settlementEntries) {
             });
         }
 
-        if (!amountMismatch && !billerReferenceMismatch) {
+        const paidAtBillerMarkedFailed =
+            payment.status === "FAILED" && isSuccessfulPaymentResult(entry.paymentResult);
+        if (paidAtBillerMarkedFailed) {
+            discrepancies.push({
+                discrepancyType: "PAID_AT_BILLER_MARKED_FAILED",
+                paymentReference: entry.paymentReference,
+                billerReference: entry.billerReference ?? null,
+                expectedAmountEGP,
+                actualAmountEGP,
+                reason: `Settlement reports payment ${entry.paymentReference} as paid (paymentResult: ${entry.paymentResult}) but PayLink payment is FAILED`
+            });
+        }
+
+        if (!amountMismatch && !billerReferenceMismatch && !paidAtBillerMarkedFailed) {
             matched.push({
                 paymentReference: entry.paymentReference,
                 billAmountEGP: expectedAmountEGP,
@@ -210,4 +236,4 @@ function comparePayments(payments, settlementEntries) {
     };
 }
 
-module.exports = { comparePayments };
+module.exports = { comparePayments, isSuccessfulPaymentResult, SUCCESSFUL_PAYMENT_RESULTS };

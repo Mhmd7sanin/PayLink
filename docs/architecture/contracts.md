@@ -137,9 +137,45 @@ publishPaymentCompleted(payment) / publishPaymentFailed(payment) / publishPaymen
 // worker side: consume event -> send via channel sender -> notification + attempts rows
 
 // reconciliation
-submitSettlement({ billerId, settlementDate, fileName, entries }) -> ReconciliationReport
+submitSettlement({ billerId, settlementDate, fileName, submissionId, entries }, { actorAccountId } = {})
+                                                                 -> ReconciliationReport
 getReport(reportId)                                            -> ReconciliationReport + discrepancies
 getDailySummary(date)                                          -> per-biller totals from payment/commission (query, no table)
+listSettlementBatches()                                        -> SettlementBatchSummary[] (Admin Console, §2 below)
+//   Matching — Reconciliation Decision #1, Option B (recovered from the
+//   merged Wave-A comparator/README): settlement entries match PayLink
+//   payments by paymentReference only (exact string, no trimming,
+//   normalization, or fallback to billerReference). amountEGP is validated
+//   against the payment bill amount (never the fee-inclusive total) and
+//   billerReference exactly when the payment carries one. paymentReference
+//   is therefore part of SettlementEntryInput (nullable: omission is a
+//   MISSING_PAYMENT_REFERENCE discrepancy, not a 400) and is persisted on
+//   settlement_entry.payment_reference (migration 006; renumbered from 005
+//   because origin/main already uses 005 for notifications).
+//   Idempotency: every submission carries a stable submissionId — explicit
+//   when the producer/API caller supplies one (preserved verbatim by the
+//   publisher, worker, and service across retries/redelivery), otherwise
+//   deterministically derived from the submission content (never random).
+//   settlement_batch.submission_id has a partial unique index
+//   (one_batch_per_submission, migration 007); submitSettlement claims the
+//   id with INSERT ... ON CONFLICT DO NOTHING inside its transaction and,
+//   on conflict, returns the existing report unchanged. One logical
+//   submission therefore yields exactly one batch/report across the API,
+//   the publisher, and broker redelivery. The synchronous API remains the
+//   manual trigger (HTTP 201 + report); scripts/publish-settlement.js is
+//   the in-repository asynchronous producer. No scheduler is implemented:
+//   an external cron/nightly job would invoke that CLI (see §3).
+//   Hard Case #7 canonical settlement results: PAID, SUCCESS, SUCCEEDED,
+//   COMPLETED (result code case-insensitive; references stay exact). Such a
+//   result for a FAILED payment yields PAID_AT_BILLER_MARKED_FAILED —
+//   flagged OPEN for support, never auto-fixed (no payment-state rewrite,
+//   refund, capture, ledger, or wallet movement).
+//   Relevant payments for a batch: the biller's payments created on
+//   settlementDate plus any payment explicitly referenced by an entry.
+//   Daily summary definitions: paymentCount = payments created that day;
+//   totalFeesEGP = service fees of COMPLETED payments only (failed holds
+//   are released, never captured); totalCommissionsEGP = commission rows of
+//   that day's payments; failureCount = FAILED + REFUNDED that day.
 
 // audit (every module that moves money or performs admin actions)
 writeAudit(client, { actorAccountId, paymentId?, action, targetType, targetId, reason, details }) -> void  // same tx
@@ -292,7 +328,8 @@ Auth (to be implemented with the accounts module): passwords hashed with
 Node `crypto.scrypt`; `POST /auth/login` issues a Bearer token carrying
 `accountId + role`. Role gates: catalog/fees/limits/promotions/daily
 summary = `ADMIN`; block/unblock, payment history, reconciliation
-reports = `SUPPORT_EMPLOYEE` or `ADMIN`; agent top-up / pay-on-behalf =
+reports, settlement submission and settlement-batch listing =
+`SUPPORT_EMPLOYEE` or `ADMIN`; agent top-up / pay-on-behalf =
 `AGENT`; callback = biller-shared-secret/signature check per adapter
 contract. Wallet reads/self top-up/payments = `CUSTOMER` (pay-on-behalf
 also `AGENT`); support/admin accounts have no wallet. Payment history =
@@ -306,6 +343,7 @@ checks against a development header — modules must not ship ungated.
 | `PaymentCompleted` | Payment reaches COMPLETED (in DB tx committed) | `{ paymentId, paymentReference, customerAccountId, agentAccountId, billerCode, billAmountEGP, serviceFeeEGP, totalAmountEGP, completedAt }` |
 | `PaymentFailed` | Payment reaches FAILED/REFUNDED with hold released | `{ paymentId, paymentReference, customerAccountId, reason, refundedTotalEGP, failedAt }` |
 | `PaymentUnknown` | Payment enters UNKNOWN | `{ paymentId, paymentReference, customerAccountId,totalAmountEGP, unknownAt }` |
+| `SettlementSubmitted` | An asynchronous producer hands a daily settlement batch to reconciliation (ADR-003; added with the reconciliation worker — no settlement event existed before). In-repository producer: `scripts/publish-settlement.js <settlement.json>` (manual CLI; a future external scheduler/cron/biller gateway invokes that command — no scheduler is implemented) | Envelope `{ name: "SettlementSubmitted", payload: { billerId, settlementDate, fileName, submissionId, entries } }` on exchange `paylink.events`, routing key `SettlementSubmitted`, queue `reconciliation.settlements`. `submissionId` is stamped by the publisher (explicit value preserved, otherwise deterministic content hash) and deduplicates in the service via `one_batch_per_submission`, so redelivery after commit-before-ACK returns the existing report instead of duplicating. `POST /reconciliation/settlements` remains the synchronous manual trigger into the same `submitSettlement` service (HTTP 201 + report) and does not publish this event; the API and CLI paths are mutually exclusive per submission. The worker ACKs after the atomic commit, drops poison (invalid JSON/shape, 4xx validation, integrity violations), and NACK-requeues transient failures. |
 
 Money fields in events are EGP strings with two decimals. Consumers must be idempotent per `paymentId + event` (duplicate deliveries are counted in `notification_attempt`, never double-sent silently — log them).
 
