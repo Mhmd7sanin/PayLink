@@ -72,8 +72,70 @@ jobs:
       - name: Run lint
         run: npm run lint
 
-      - name: Run tests
-        run: npm test
+      # Coverage is collected from the same serial test run the pipeline
+      # always does (c8 wraps the child process; no second test pass).
+      - name: Run tests with coverage
+        run: npx c8 --reporter=text --reporter=lcov npm test
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/
+          retention-days: 7
 
       - name: Build Docker image
         run: docker build -t paylink-app .
+
+  # Deploy -> health check -> rollback, proven on the real Compose stack.
+  # Runs only for main: boot the whole stack, wait for /health, and if the
+  # deployment never becomes healthy, roll it back (tear the stack down)
+  # and fail the pipeline with the app logs.
+  deploy-smoke:
+    needs: build-lint-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    env:
+      DB_PASSWORD: ci-deploy-password-123
+      RABBITMQ_PASSWORD: ci-deploy-rabbit-123
+      AUTH_SECRET: ci-deploy-auth-secret
+      TOPUPNET_SECRET: ci-deploy-topupnet-secret
+      UNKNOWN_RETRY_INTERVAL_MS: "0"
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare environment file
+        run: cp .env.example .env
+
+      - name: Deploy the stack
+        run: docker compose up -d --build app
+
+      - name: Wait for the deployed app to become healthy
+        id: health
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:3000/health; then
+              echo "deployment healthy after $((i * 5))s"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "health check failed: the deployment never answered /health" >&2
+          docker compose ps || true
+          docker compose logs app || true
+          exit 1
+
+      - name: Rollback the failed deployment
+        if: failure()
+        run: |
+          echo "rolling back: tearing down the unhealthy stack"
+          docker compose down -v || true
+
+      - name: Tear down
+        if: always() && success()
+        run: docker compose down -v
