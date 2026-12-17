@@ -8,7 +8,8 @@ const pool = new Pool({
     port: config.db.port,
     database: config.db.database,
     user: config.db.user,
-    password: config.db.password
+    password: config.db.password,
+    connectionTimeoutMillis: config.db.connectionTimeoutMillis
 });
 
 pool.on("error", (error) => {

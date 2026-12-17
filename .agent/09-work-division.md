@@ -31,7 +31,7 @@ Hard cases: Lead #1 #4 · Judy #6 #5 · Sama #3 · Roaa #2 #7 · #8 shared (each
 Wave A (parallel, stubs allowed — contracts frozen)
   Sama: Catalog CRUD ──► blocks real Payments inquiry
   Judy: Fees service (DB loader) ──► blocks real fee quotes
-  Sama: Fraud service (context loader) ──► blocks real Payments fraud step
+  Sama: Fraud service (caller-supplied context mapper to domain/fraud; Payments loads metrics) ──► blocks real Payments fraud step
   Roaa: ElectroCo v1 adapter+mock ─┐
   Sama: AquaCo adapter+mock ───────┼─► blocks real Payments biller calls
   Judy: TopUpNet adapter+mock ─────┘

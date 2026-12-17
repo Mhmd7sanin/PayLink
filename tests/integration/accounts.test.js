@@ -247,3 +247,100 @@ test("admin wallet transaction view requires a support/admin role and returns le
     assert.equal(viewed.body.length, 1);
     assert.equal(viewed.body[0].amountEGP, "75.50");
 });
+
+test("applyTemporaryBlock persists blockedUntil, preserves ACTIVE status, and audits as a system action", async () => {
+    const accountsService = require("../../src/modules/accounts");
+    const customer = await registerUser("CUSTOMER");
+    const accountId = customer.account.accountId;
+    const blockedUntil = new Date(Date.now() + 10 * 60 * 1000);
+
+    const updated = await accountsService.withTransaction((client) =>
+        accountsService.applyTemporaryBlock(client, {
+            accountId,
+            blockedUntil,
+            reason: "velocity test block"
+        })
+    );
+
+    assert.equal(updated.accountStatus, "ACTIVE");
+    assert.equal(updated.blockedUntil, blockedUntil.toISOString());
+
+    const fetched = await accountsService.getAccountById(accountId);
+    assert.equal(fetched.accountStatus, "ACTIVE");
+    assert.equal(fetched.blockedUntil, blockedUntil.toISOString());
+
+    const audit = await testPool.query(
+        "SELECT actor_account_id, action, reason FROM audit_log WHERE action = 'ACCOUNT_TEMPORARILY_BLOCKED' AND target_id = $1",
+        [accountId]
+    );
+    assert.equal(audit.rows.length, 1);
+    assert.equal(audit.rows[0].actor_account_id, null);
+    assert.equal(audit.rows[0].reason, "velocity test block");
+});
+
+test("applyTemporaryBlock never overwrites a longer existing block with an earlier one", async () => {
+    const accountsService = require("../../src/modules/accounts");
+    const customer = await registerUser("CUSTOMER");
+    const accountId = customer.account.accountId;
+    const longer = new Date(Date.now() + 30 * 60 * 1000);
+    const shorter = new Date(Date.now() + 5 * 60 * 1000);
+
+    await accountsService.withTransaction((client) =>
+        accountsService.applyTemporaryBlock(client, { accountId, blockedUntil: longer })
+    );
+    await accountsService.withTransaction((client) =>
+        accountsService.applyTemporaryBlock(client, { accountId, blockedUntil: shorter })
+    );
+
+    const fetched = await accountsService.getAccountById(accountId);
+    assert.equal(fetched.blockedUntil, longer.toISOString());
+    assert.equal(fetched.accountStatus, "ACTIVE");
+});
+
+test("applyTemporaryBlock joins the caller transaction and rolls back with it", async () => {
+    const accountsService = require("../../src/modules/accounts");
+    const customer = await registerUser("CUSTOMER");
+    const accountId = customer.account.accountId;
+
+    await assert.rejects(
+        accountsService.withTransaction(async (client) => {
+            await accountsService.applyTemporaryBlock(client, {
+                accountId,
+                blockedUntil: new Date(Date.now() + 10 * 60 * 1000)
+            });
+            throw new Error("boom");
+        }),
+        /boom/
+    );
+
+    const fetched = await accountsService.getAccountById(accountId);
+    assert.equal(fetched.blockedUntil, null);
+});
+
+test("applyTemporaryBlock validates client, blockedUntil, and account existence", async () => {
+    const accountsService = require("../../src/modules/accounts");
+    const customer = await registerUser("CUSTOMER");
+    const accountId = customer.account.accountId;
+
+    await assert.rejects(
+        () => accountsService.applyTemporaryBlock(null, { accountId, blockedUntil: new Date() }),
+        /applyTemporaryBlock requires a transaction client/
+    );
+
+    await assert.rejects(
+        accountsService.withTransaction((client) =>
+            accountsService.applyTemporaryBlock(client, { accountId, blockedUntil: "not-a-date" })
+        ),
+        /Invalid blockedUntil/
+    );
+
+    await assert.rejects(
+        accountsService.withTransaction((client) =>
+            accountsService.applyTemporaryBlock(client, {
+                accountId: "00000000-0000-4000-8000-000000000000",
+                blockedUntil: new Date()
+            })
+        ),
+        (error) => error.statusCode === 404 && error.code === "ACCOUNT_NOT_FOUND"
+    );
+});

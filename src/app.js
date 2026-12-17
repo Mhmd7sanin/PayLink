@@ -10,12 +10,18 @@ const openApiSpec = YAML.parse(
 
 const { createAccountsRouter } = require("./modules/accounts");
 const { createCatalogRouter } = require("./modules/catalog");
+const { createFeesRouter } = require("./modules/fees");
+const { createNotificationsRouter } = require("./modules/notifications");
+const { createPaymentsRouter } = require("./modules/payments");
 const { createReconciliationRouter } = require("./modules/reconciliation");
 const publicDir = path.join(__dirname, "..", "public");
 
 // Builds the Express application without starting a server,
-// so tests can import and exercise it directly.
-function createApp() {
+// so tests can import and exercise it directly. Dependencies are
+// optional: createApp() behaves exactly as before, while tests may
+// inject systemStatusDependencies for the status endpoint. Building
+// the app performs no database or RabbitMQ I/O.
+function createApp({ systemStatusDependencies } = {}) {
     const app = express();
 
     app.use(express.json());
@@ -24,6 +30,9 @@ function createApp() {
 
     app.use(createAccountsRouter());
     app.use(createCatalogRouter());
+    app.use(createFeesRouter());
+    app.use(createPaymentsRouter());
+    app.use(createNotificationsRouter({ systemStatusDependencies }));
     app.use(createReconciliationRouter());
 
     app.get("/health", (req, res) => {

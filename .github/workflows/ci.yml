@@ -24,6 +24,24 @@ jobs:
           --health-timeout 5s
           --health-retries 10
 
+      rabbitmq:
+        # Management image: the notifications-rabbitmq integration test
+        # creates/deletes an isolated test vhost via the HTTP management
+        # API (port 15672), so the plain rabbitmq image is not enough.
+        image: rabbitmq:3-management-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: paylink
+          RABBITMQ_DEFAULT_PASS: ci-test-rabbit-password
+        ports:
+          - 5672:5672
+          - 15672:15672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics ping && rabbitmq-diagnostics check_port_connectivity"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+          --health-start-period 10s
+
     env:
       DB_HOST: localhost
       DB_PORT: "5432"
@@ -31,6 +49,9 @@ jobs:
       DB_PASSWORD: ci-test-password-123
       DB_NAME: paylink
       AUTH_SECRET: ci-test-auth-secret
+      RABBITMQ_HOST: localhost
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_MANAGEMENT_PORT: "15672"
       RABBITMQ_USER: paylink
       RABBITMQ_PASSWORD: ci-test-rabbit-password
 

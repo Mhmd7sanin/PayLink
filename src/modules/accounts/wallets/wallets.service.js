@@ -233,11 +233,41 @@ async function releaseHold(client, { walletId, paymentId, totalEGP }) {
     });
 }
 
+// Credits an agent commission: COMMISSION_CREDIT ledger entry linked to
+// the commission row, plus audit — inside the caller's transaction.
+async function creditCommission(client, { actorAccountId, walletId, paymentId, commissionId, amountEGP }) {
+    requireTransactionClient(client, "creditCommission");
+
+    const amount = parseAmountOr400(amountEGP);
+    if (amount.lessThanOrEqualTo(0)) {
+        throw new HttpError(400, "INVALID_AMOUNT", "Commission amount must be greater than zero");
+    }
+
+    await walletsRepository.insertLedgerEntry(client, {
+        walletId,
+        paymentId,
+        commissionId,
+        amountEGP: amount,
+        entryType: "COMMISSION_CREDIT",
+        description: "Agent commission for completed payment"
+    });
+
+    await writeAudit(client, {
+        actorAccountId,
+        paymentId,
+        action: "COMMISSION_CREDITED",
+        targetType: "Commission",
+        targetId: commissionId,
+        reason: `Commission of ${formatEGP(amount)} EGP credited to agent`
+    });
+}
+
 module.exports = {
     getWalletByAccountId,
     getBalances,
     listTransactions,
     creditTopUp,
+    creditCommission,
     topUpMyWallet,
     agentTopUpCustomerWallet,
     holdFunds,
