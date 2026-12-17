@@ -225,6 +225,24 @@ async function insertCommission(client, { paymentId, agentAccountId, rate, amoun
     return result.rows[0];
 }
 
+// Lists one customer's payments newest first (Admin Console history).
+async function listPaymentsByCustomer(customerAccountId, client, limit = 50) {
+    const result = await client.query(
+        `${PAYMENT_SELECT} WHERE customer_account_id = $1 ORDER BY created_at DESC, payment_id DESC LIMIT $2`,
+        [customerAccountId, limit]
+    );
+    return result.rows;
+}
+
+// Lists payments owned by one account (as customer or agent), newest first.
+async function listPaymentsForAccount(accountId, client, limit = 50) {
+    const result = await client.query(
+        `${PAYMENT_SELECT} WHERE customer_account_id = $1 OR agent_account_id = $1 ORDER BY created_at DESC, payment_id DESC LIMIT $2`,
+        [accountId, limit]
+    );
+    return result.rows;
+}
+
 // Lists payments stuck in UNKNOWN (retry worker input), oldest first.
 async function findUnknownPayments(client, limit = 50) {
     const result = await client.query(
@@ -331,5 +349,7 @@ module.exports = {
     findUnknownPayments,
     acquireCustomerPaymentLock,
     getDailyPaidBillAmount,
-    countPaymentAttemptsInWindow
+    countPaymentAttemptsInWindow,
+    listPaymentsByCustomer,
+    listPaymentsForAccount
 };

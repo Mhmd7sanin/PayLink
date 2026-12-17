@@ -270,8 +270,9 @@ test("pay requires authentication and an Idempotency-Key", async () => {
         .expect(401);
 });
 
-test("support can trace payment history; customers cannot", async () => {
+test("owner customer and support can trace payment history; other customers cannot", async () => {
     const customer = await fundedCustomer();
+    const otherCustomer = await register("CUSTOMER");
     const support = await register("SUPPORT_EMPLOYEE");
 
     const inquiry = await request(app)
@@ -287,9 +288,18 @@ test("support can trace payment history; customers cannot", async () => {
         .send({ inquiryId: inquiry.body.inquiryId })
         .expect(201);
 
-    await request(app)
+    // The owning customer sees their own timeline (pay/history pages).
+    const ownerHistory = await request(app)
         .get(`/payments/${payment.body.paymentReference}/history`)
         .set(auth(customer))
+        .expect(200);
+    assert.equal(ownerHistory.body.payment.paymentReference, payment.body.paymentReference);
+    assert.ok(ownerHistory.body.events.length >= 4);
+
+    // A different customer must not see someone else's payment timeline.
+    await request(app)
+        .get(`/payments/${payment.body.paymentReference}/history`)
+        .set(auth(otherCustomer))
         .expect(403);
 
     const history = await request(app)

@@ -6,7 +6,7 @@ const {
     retryUnknownPayments,
     UNKNOWN_RETRY_DELAYS_MINUTES
 } = require("./lifecycle/results");
-const { getPaymentByReference, getPaymentHistory, getPaymentAudit } = require("./queries/queries.service");
+const { getPaymentByReference, getPaymentHistory, getPaymentAudit, listPaymentsByCustomer, listMyPayments } = require("./queries/queries.service");
 
 // Facade: re-exports the split services so existing imports keep working.
 // Implementation lives in inquiry/ · pay/ · lifecycle/ · queries/ · shared.js.
@@ -19,5 +19,7 @@ module.exports = {
     getPaymentByReference,
     getPaymentHistory,
     getPaymentAudit,
+    listPaymentsByCustomer,
+    listMyPayments,
     UNKNOWN_RETRY_DELAYS_MINUTES
 };

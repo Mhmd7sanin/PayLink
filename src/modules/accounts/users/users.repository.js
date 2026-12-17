@@ -90,7 +90,35 @@ async function setBlockedUntil(client, accountId, blockedUntil) {
     return findAccountById(accountId, client);
 }
 
+// Lists accounts for the Admin Console customer browser (optionally by
+// role), newest first. Password hashes are never selected here.
+async function listAccountsForAdmin({ role = null, limit = 100 } = {}, client) {
+    const params = [];
+    let where = "";
+    if (role) {
+        params.push(role);
+        where = `WHERE a.role = $${params.length}`;
+    }
+    params.push(limit);
+
+    const result = await db(client).query(
+        `SELECT a.account_id, u.user_id, u.full_name, u.phone, a.role,
+                a.account_status, a.blocked_until, a.created_at,
+                c.verification_level, w.wallet_id
+         FROM account a
+         JOIN app_user u ON u.user_id = a.user_id
+         LEFT JOIN customer c ON c.account_id = a.account_id
+         LEFT JOIN wallet w ON w.account_id = a.account_id
+         ${where}
+         ORDER BY a.created_at DESC, a.account_id DESC
+         LIMIT $${params.length}`,
+        params
+    );
+    return result.rows;
+}
+
 module.exports = {
+    listAccountsForAdmin,
     createUser,
     createAccount,
     createCustomerProfile,

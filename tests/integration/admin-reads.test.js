@@ -256,3 +256,16 @@ test("payment audit rejects customers (403), anonymous (401), and unknown refere
         .set(auth(support))
         .expect(404);
 });
+
+test("GET /payments lists only the signed-in account's own payments", async () => {
+    const { customer, payment } = await completedPayment();
+    const other = await register("CUSTOMER");
+
+    const mine = await request(app).get("/payments").set(auth(customer)).expect(200);
+    assert.ok(mine.body.some((p) => p.paymentReference === payment.paymentReference));
+
+    const theirs = await request(app).get("/payments").set(auth(other)).expect(200);
+    assert.equal(theirs.body.length, 0);
+
+    await request(app).get("/payments").expect(401);
+});

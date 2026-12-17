@@ -123,7 +123,20 @@ function unblockAccount(actorAccountId, accountId, reason) {
     return setAccountBlocked(actorAccountId, accountId, false, reason);
 }
 
+// Lists accounts for the Admin Console (support/admin read; no passwords).
+async function listAccountsForAdmin({ role } = {}) {
+    if (role !== undefined && role !== null && role !== "" && !ROLES.includes(role)) {
+        throw new HttpError(400, "VALIDATION_ERROR", `Invalid role filter: ${String(role)}`);
+    }
+    const rows = await usersRepository.listAccountsForAdmin({ role: role || null, limit: 200 });
+    return rows.map((row) => ({
+        ...toAccountDto(row),
+        walletId: row.wallet_id || null
+    }));
+}
+
 module.exports = {
+    listAccountsForAdmin,
     ROLES,
     ACCOUNT_STATUSES,
     getAccountById,

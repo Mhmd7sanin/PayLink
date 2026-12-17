@@ -69,6 +69,15 @@ function createPaymentsRouter(deps = {}) {
         })
     );
 
+    // GET /payments — my payments (own customer/agent payments, newest first).
+    router.get(
+        "/payments",
+        requireAuth(),
+        route(async (req, res) => {
+            res.json(await service.listMyPayments(req.auth.accountId, deps));
+        })
+    );
+
     // GET /payments/{paymentReference} — lookup one payment (owner or support/admin).
     router.get(
         "/payments/:paymentReference",
@@ -80,12 +89,24 @@ function createPaymentsRouter(deps = {}) {
         })
     );
 
-    // GET /payments/{paymentReference}/history — payment + state events (support/admin).
+    // GET /payments/{paymentReference}/history — payment + state events
+    // (owner customer/agent for their own timeline; support/admin for any).
     router.get(
         "/payments/:paymentReference/history",
+        requireAuth(),
+        route(async (req, res) => {
+            const history = await service.getPaymentHistory(req.params.paymentReference, deps);
+            assertCanView(req, history.payment);
+            res.json(history);
+        })
+    );
+
+    // GET /admin/customers/{accountId}/payments — customer payment history (support/admin).
+    router.get(
+        "/admin/customers/:accountId/payments",
         requireAuth("SUPPORT_EMPLOYEE", "ADMIN"),
         route(async (req, res) => {
-            res.json(await service.getPaymentHistory(req.params.paymentReference, deps));
+            res.json(await service.listPaymentsByCustomer(req.params.accountId, deps));
         })
     );
 

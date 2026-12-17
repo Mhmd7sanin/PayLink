@@ -142,6 +142,26 @@ function createAccountsRouter() {
         })
     );
 
+    // GET /admin/customers/:accountId/profile — one account profile (support/admin).
+    router.get(
+        "/admin/customers/:accountId/profile",
+        requireAuth("SUPPORT_EMPLOYEE", "ADMIN"),
+        route(async (req, res) => {
+            const account = await usersService.getAccountById(req.params.accountId);
+            const wallet = await walletsService.getWalletByAccountId(req.params.accountId).catch(() => null);
+            res.json({ ...account, walletId: wallet ? wallet.wallet_id : null });
+        })
+    );
+
+    // GET /admin/customers — Admin Console account browser (support/admin).
+    router.get(
+        "/admin/customers",
+        requireAuth("SUPPORT_EMPLOYEE", "ADMIN"),
+        route(async (req, res) => {
+            res.json(await usersService.listAccountsForAdmin({ role: req.query.role }));
+        })
+    );
+
     // GET /admin/wallets/:accountId/transactions — admin console wallet lookup.
     router.get(
         "/admin/wallets/:accountId/transactions",

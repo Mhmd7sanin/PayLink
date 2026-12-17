@@ -35,4 +35,16 @@ async function getPaymentAudit(paymentReference, deps = {}) {
     return auditRows.map(toAuditLogDto);
 }
 
-module.exports = { getPaymentByReference, getPaymentHistory, getPaymentAudit };
+// Lists one customer's payments newest-first (Admin Console history).
+async function listPaymentsByCustomer(customerAccountId, deps = {}) {
+    const rows = await repository.listPaymentsByCustomer(customerAccountId, poolClient(deps), 50);
+    return rows.map(toPaymentDto);
+}
+
+// Lists the signed-in account's own payments (customer or agent), newest first.
+async function listMyPayments(accountId, deps = {}) {
+    const rows = await repository.listPaymentsForAccount(accountId, poolClient(deps), 50);
+    return rows.map(toPaymentDto);
+}
+
+module.exports = { getPaymentByReference, getPaymentHistory, getPaymentAudit, listPaymentsByCustomer, listMyPayments };
