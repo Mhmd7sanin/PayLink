@@ -340,8 +340,11 @@ test("10. concurrent duplicate handling allows only one send sequence per notifi
     assert.equal(calls.PUSH.length, 1);
     const outcomes = [...firstResult.notifications, ...secondResult.notifications].map((n) => n.outcome);
     assert.equal(outcomes.filter((o) => o === "SENT").length, 2);
-    // Each handler claims one channel and skips the channel the other claimed.
-    assert.equal(outcomes.filter((o) => o === "SKIPPED_CLAIMED").length, 2);
+    // Each handler sends one channel; its attempt on the other channel is
+    // skipped either because the claim is still held (SKIPPED_CLAIMED) or
+    // because the other handler already finished it (SKIPPED_SENT). Which
+    // of the two appears depends on the interleaving, so assert the total.
+    assert.equal(outcomes.filter((o) => o.startsWith("SKIPPED")).length, 2);
 
     const rows = await notificationRows(fx.paymentId);
     assert.equal(rows.length, 2);
