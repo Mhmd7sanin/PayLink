@@ -106,6 +106,19 @@ components:
             - { type: string, format: date-time }
             - { type: 'null' }
         createdAt: { type: string, format: date-time }
+    AdminAccountSummary:
+      allOf:
+        - { $ref: '#/components/schemas/Account' }
+        - type: object
+          required: [fullName, phone]
+          properties:
+            fullName: { type: string, example: Sara Ahmed }
+            phone: { type: string, example: "01000000001" }
+            walletId:
+              anyOf:
+                - { $ref: '#/components/schemas/Uuid' }
+                - { type: 'null' }
+              description: Null for roles without a wallet (support, admin).
     RegisterRequest:
       type: object
       required: [fullName, phone, password]
@@ -924,6 +937,19 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
   /payments:
+    get:
+      tags: [Payments]
+      operationId: listMyPayments
+      summary: The signed-in account's own payments (as customer or agent), newest first
+      responses:
+        '200':
+          description: Up to 50 payments
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Payment' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
     post:
       tags: [Payments]
       operationId: createPayment
@@ -1211,6 +1237,55 @@ paths:
               schema: { $ref: '#/components/schemas/DailyBillerSummary' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /admin/customers:
+    get:
+      tags: [Administration]
+      operationId: adminListAccounts
+      summary: Support/admin — account browser for one role (Admin Console)
+      parameters:
+        - name: role
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/Role' }
+      responses:
+        '200':
+          description: Accounts of that role, newest first (no passwords ever)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AdminAccountSummary' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /admin/customers/{accountId}/profile:
+    get:
+      tags: [Administration]
+      operationId: adminGetAccountProfile
+      summary: Support/admin — one account profile with its wallet id (Admin Console)
+      parameters: [{ $ref: '#/components/parameters/AccountId' }]
+      responses:
+        '200':
+          description: Account profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminAccountSummary' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /admin/customers/{accountId}/payments:
+    get:
+      tags: [Administration]
+      operationId: adminListAccountPayments
+      summary: Support/admin — payments made by one account, newest first (Admin Console)
+      parameters: [{ $ref: '#/components/parameters/AccountId' }]
+      responses:
+        '200':
+          description: Up to 50 payments
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Payment' }
         '403': { $ref: '#/components/responses/Forbidden' }
   /admin/wallets/{accountId}/transactions:
     get:
