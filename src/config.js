@@ -35,6 +35,17 @@ function positiveIntFromEnv(name, fallback) {
 const systemStatusTimeoutMs = positiveIntFromEnv("SYSTEM_STATUS_TIMEOUT_MS", 3000);
 const dbPoolConnectionTimeoutMs = positiveIntFromEnv("DB_POOL_CONNECTION_TIMEOUT_MS", 5000);
 
+// UNKNOWN-payment re-query interval: a non-negative integer, 0 disables it.
+const unknownRetryIntervalMs =
+    process.env.UNKNOWN_RETRY_INTERVAL_MS === undefined
+        ? 60000
+        : Number(process.env.UNKNOWN_RETRY_INTERVAL_MS);
+if (!Number.isInteger(unknownRetryIntervalMs) || unknownRetryIntervalMs < 0) {
+    throw new Error(
+        `UNKNOWN_RETRY_INTERVAL_MS must be a non-negative integer, got: ${process.env.UNKNOWN_RETRY_INTERVAL_MS}`
+    );
+}
+
 // AQUACO_MOCK_DELAY_MS=0 is a valid value, so presence is checked explicitly
 // instead of relying on Number(...) || default (which would discard 0).
 const aquacoMockDelayMs =
@@ -136,6 +147,13 @@ const config = {
     // timeout in milliseconds for the database/RabbitMQ health checks.
     systemStatus: {
         timeoutMs: systemStatusTimeoutMs
+    },
+
+    // Payments background sweep: how often to re-query UNKNOWN payments
+    // (they are retried at 1/5/15 minutes by the payments service). 0
+    // disables the in-process scheduler (tests or an external runner).
+    payments: {
+        unknownRetryIntervalMs
     }
 };
 
