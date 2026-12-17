@@ -26,21 +26,21 @@ and migrate under an advisory lock — do not parallelize them.
 | `tests/unit/` | money (5) · paymentState (8) · fees (7) · fraud (9) · accounts auth/token (4) — pure, no DB |
 | `tests/integration/accounts.test.js` | 10 flows: register/duplicate, validation, login, top-up+ledger+audit, invalid amounts, verify, agent cash, block roles, no-wallet roles, admin wallet view |
 | `tests/integration/frontend.test.js` | 8 checks: home guest-only script, separate login/register, per-page scripts/ids, shared header (logo/nav/auth/theme, no search), split assets, SVG logo, health/docs, 404 shape |
-| `tests/hard-cases/04-…` | Concurrent holds at wallet-service level (full HTTP version with Payments) |
+| `tests/hard-cases/NN-…` | One suite per brief §2.7 hard case (#1–#8; #4 has wallet-service + HTTP suites) |
 | `tests/server.test.js` | Original skeleton test |
 
 ## Hard-case map (brief §2.7) — status & where each lands
 
 | # | Case | Test home | Status |
 |---|---|---|---|
-| 1 | Duplicate payment/idempotency | payments integration | ⬜ Payments wave |
-| 2 | 12s biller delay → UNKNOWN held | payments + ElectroCo mock mode | ⬜ Integrations wave |
-| 3 | AquaCo refusal → refund + SMS reason | payments + AquaCo mock | ⬜ Integrations wave |
-| 4 | Concurrent wallet payments | `04-concurrent-wallet-holds` (service) + payments HTTP later | ✅ Service level |
-| 5 | SMS down → completes, retry×3 → undelivered | notifications worker tests | ⬜ Judy wave |
-| 6 | Duplicate TopUpNet callback | payments callback + mock double-send | ⬜ Integrations wave |
-| 7 | Settlement vs FAILED payment flagged | reconciliation tests | ⬜ Roaa wave |
-| 8 | New biller touches only integration+config | adapter/factory test with dummy 4th biller | ⬜ Judy/Sama/Roaa adapters |
+| 1 | Duplicate payment/idempotency | `01-duplicate-payment-idempotency` (HTTP, sequential + concurrent, one charge/biller call) | ✅ |
+| 2 | 12s biller delay → UNKNOWN held | `02-electroco-delay-unknown-held` (real ElectroCo mock delay + factory adapter timeout → 202 UNKNOWN held, 1-min re-query completes) | ✅ |
+| 3 | AquaCo refusal → refund + SMS reason | `03-aquaco-refusal-releases-hold` (real AquaCo mock refuse → FAILED→REFUNDED, hold released, SMS carries reason) | ✅ |
+| 4 | Concurrent wallet payments | `04-concurrent-wallet-holds` (service) + `04-concurrent-payments-http` (one COMPLETED, other 422) | ✅ |
+| 5 | SMS down → completes, retry×3 → undelivered | `05-sms-provider-down-payment-completes` (payment COMPLETED, SMS UNDELIVERED retry_count=3, PUSH sent) | ✅ |
+| 6 | Duplicate TopUpNet callback | `06-topupnet-duplicate-callback` (sequential + concurrent duplicates complete once; duplicate ignored+logged via persisted `external_event_id`) | ✅ |
+| 7 | Settlement vs FAILED payment flagged | `07-settlement-paid-at-biller-marked-failed` + reconciliation comparator/integration tests | ✅ |
+| 8 | New biller touches only integration+config | `08-new-biller-integration-only` (factory contract for all codes; runtime 4th biller via Catalog+fee config pays through unmodified Payments) | ✅ |
 
 ## Rules for new tests
 

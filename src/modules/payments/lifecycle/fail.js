@@ -4,14 +4,15 @@ const { toPaymentDto } = require("../dto");
 const { transitionInTx } = require("./transitions");
 
 // Fails a payment in tx: →FAILED (release hold) →REFUNDED, events+audit.
-async function failInTx(client, paymentRow, { reason, actorAccountId = null } = {}) {
+async function failInTx(client, paymentRow, { reason, actorAccountId = null, externalEventId = null } = {}) {
     const payment = toPaymentDto(paymentRow);
     assertTransition(payment.status, "FAILED");
 
     const failed = await transitionInTx(client, paymentRow, "FAILED", {
         actorAccountId,
         reason,
-        eventType: "FAILED"
+        eventType: "FAILED",
+        externalEventId
     });
 
     await accounts.releaseHold(client, {

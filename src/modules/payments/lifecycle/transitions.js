@@ -15,7 +15,10 @@ async function appendEvent(client, paymentId, eventType, previousStatus, newStat
 }
 
 // Moves a payment to a new state (domain-validated) + event + audit, in tx.
-async function transitionInTx(client, payment, newStatus, { actorAccountId = null, reason = null, billerReference = null, eventType = newStatus } = {}) {
+// externalEventId is stored on the payment_event row when the transition
+// applies an external biller event (callback/retry): the unique partial
+// index on it is the dedup key for hard case #6.
+async function transitionInTx(client, payment, newStatus, { actorAccountId = null, reason = null, billerReference = null, eventType = newStatus, externalEventId = null } = {}) {
     assertTransition(payment.status, newStatus);
 
     const updated = await repository.updatePaymentStatus(client, payment.payment_id, {
@@ -24,7 +27,7 @@ async function transitionInTx(client, payment, newStatus, { actorAccountId = nul
         failureReason: reason
     });
 
-    await appendEvent(client, payment.payment_id, eventType, payment.status, newStatus, null, reason);
+    await appendEvent(client, payment.payment_id, eventType, payment.status, newStatus, externalEventId, reason);
     await accounts.writeAudit(client, {
         actorAccountId,
         paymentId: payment.payment_id,

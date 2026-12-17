@@ -21,6 +21,45 @@ const {
 
 const UNKNOWN_RETRY_DELAYS_MINUTES = Object.freeze([1, 5, 15]);
 
+const FINAL_STATUSES = ["COMPLETED", "FAILED", "REJECTED", "REFUNDED"];
+
+// Logs a duplicate biller event as ignored and returns the payment as it
+// currently stands (hard case #6: duplicated callbacks change nothing).
+async function logDuplicateIgnored({ paymentId, paymentReference, source, externalEventId, actorAccountId }, deps) {
+    await accounts.writeAudit(null, {
+        actorAccountId,
+        paymentId,
+        action: "DUPLICATE_BILLER_EVENT_IGNORED",
+        targetType: "Payment",
+        targetId: paymentReference,
+        externalEventId,
+        reason: `Duplicate ${source} event ignored`
+    }).catch(() => {});
+    const current = await repository.findPaymentByReference(paymentReference, poolClient(deps));
+    return current ? toPaymentDto(current) : null;
+}
+
+// True when a transaction lost the race to apply the same external event:
+// the unique partial index on payment_event.external_event_id (or the
+// payment_id unique on commission) rejected its insert, rolling the
+// whole transaction - capture/release included - back.
+function isUniqueViolation(error) {
+    return Boolean(error && error.code === "23505");
+}
+
+// After a unique violation, the winning delivery has committed. If the
+// payment is already final, this delivery is a duplicate: log + return
+// the winner instead of surfacing a 500. Returns null when not applicable.
+async function duplicateAfterUniqueViolation(error, { paymentReference, source, externalEventId, actorAccountId }, deps) {
+    if (!isUniqueViolation(error)) return null;
+    const current = await repository.findPaymentByReference(paymentReference, poolClient(deps));
+    if (!current || !FINAL_STATUSES.includes(current.status)) return null;
+    return logDuplicateIgnored(
+        { paymentId: current.payment_id, paymentReference, source, externalEventId, actorAccountId },
+        deps
+    );
+}
+
 // Single entry for every biller outcome (sync pay, callback, retry query).
 async function handleBillerResult({ paymentReference, outcome, reason = null, billerReference = null, externalEventId = null, source = "SYNC", actorAccountId = null } = {}, deps = {}) {
     if (!paymentReference) {
@@ -34,17 +73,10 @@ async function handleBillerResult({ paymentReference, outcome, reason = null, bi
     if (externalEventId) {
         const existing = await repository.findPaymentEventByExternalId(externalEventId, poolClient(deps));
         if (existing) {
-            await accounts.writeAudit(null, {
-                actorAccountId,
-                paymentId: existing.payment_id,
-                action: "DUPLICATE_BILLER_EVENT_IGNORED",
-                targetType: "Payment",
-                targetId: paymentReference,
-                externalEventId,
-                reason: `Duplicate ${source} event ignored`
-            }).catch(() => {});
-            const current = await repository.findPaymentByReference(paymentReference, poolClient(deps));
-            return toPaymentDto(current);
+            return logDuplicateIgnored(
+                { paymentId: existing.payment_id, paymentReference, source, externalEventId, actorAccountId },
+                deps
+            );
         }
     }
 
@@ -63,9 +95,20 @@ async function handleBillerResult({ paymentReference, outcome, reason = null, bi
         if (payment.status === "INITIATED" || payment.status === "FUNDS_HELD") {
             throw paymentsError(409, "INVALID_PAYMENT_STATE", `Cannot complete payment in ${payment.status} without a hold`);
         }
-        const updated = await withTransaction((client) =>
-            completeInTx(client, paymentRow, { billerReference, actorAccountId })
-        );
+        let updated;
+        try {
+            updated = await withTransaction((client) =>
+                completeInTx(client, paymentRow, { billerReference, actorAccountId, externalEventId })
+            );
+        } catch (error) {
+            const duplicate = await duplicateAfterUniqueViolation(
+                error,
+                { paymentReference, source, externalEventId, actorAccountId },
+                deps
+            );
+            if (duplicate) return duplicate;
+            throw error;
+        }
         const dto = toPaymentDto(updated);
         await publishPaymentCompleted(dto);
         return dto;
@@ -73,14 +116,35 @@ async function handleBillerResult({ paymentReference, outcome, reason = null, bi
 
     if (normalized === "REFUSED") {
         if (payment.status === "INITIATED") {
-            const updated = await withTransaction((client) =>
-                transitionInTx(client, paymentRow, "REJECTED", { actorAccountId, reason, eventType: "REJECTED" })
-            );
-            return toPaymentDto(updated);
+            try {
+                const updated = await withTransaction((client) =>
+                    transitionInTx(client, paymentRow, "REJECTED", { actorAccountId, reason, eventType: "REJECTED", externalEventId })
+                );
+                return toPaymentDto(updated);
+            } catch (error) {
+                const duplicate = await duplicateAfterUniqueViolation(
+                    error,
+                    { paymentReference, source, externalEventId, actorAccountId },
+                    deps
+                );
+                if (duplicate) return duplicate;
+                throw error;
+            }
         }
-        const updated = await withTransaction((client) =>
-            failInTx(client, paymentRow, { reason: reason || "Biller refused the payment", actorAccountId })
-        );
+        let updated;
+        try {
+            updated = await withTransaction((client) =>
+                failInTx(client, paymentRow, { reason: reason || "Biller refused the payment", actorAccountId, externalEventId })
+            );
+        } catch (error) {
+            const duplicate = await duplicateAfterUniqueViolation(
+                error,
+                { paymentReference, source, externalEventId, actorAccountId },
+                deps
+            );
+            if (duplicate) return duplicate;
+            throw error;
+        }
         const dto = toPaymentDto(updated);
         await publishPaymentFailed(dto, reason);
         return dto;
@@ -88,14 +152,27 @@ async function handleBillerResult({ paymentReference, outcome, reason = null, bi
 
     // UNKNOWN / PENDING: stay held, never refund automatically.
     if (payment.status === "SENT_TO_BILLER") {
-        const updated = await withTransaction((client) =>
-            transitionInTx(client, paymentRow, "UNKNOWN", {
-                actorAccountId,
-                reason: reason || "Biller outcome unknown",
-                billerReference,
-                eventType: "UNKNOWN"
-            })
-        );
+        let updated;
+        try {
+            updated = await withTransaction((client) =>
+                transitionInTx(client, paymentRow, "UNKNOWN", {
+                    actorAccountId,
+                    reason: reason || "Biller outcome unknown",
+                    billerReference,
+                    eventType: "UNKNOWN",
+                    externalEventId
+                })
+            );
+        } catch (error) {
+            if (externalEventId && isUniqueViolation(error)) {
+                const duplicate = await logDuplicateIgnored(
+                    { paymentId: payment.paymentId, paymentReference, source, externalEventId, actorAccountId },
+                    deps
+                );
+                if (duplicate) return duplicate;
+            }
+            throw error;
+        }
         const dto = toPaymentDto(updated);
         await publishPaymentUnknown(dto, reason);
         return dto;

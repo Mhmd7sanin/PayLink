@@ -8,7 +8,8 @@ async function writeAudit(client, {
     targetType = null,
     targetId = null,
     reason = null,
-    details = null
+    details = null,
+    externalEventId = null
 }) {
     const executor = client || pool;
 
@@ -22,7 +23,7 @@ async function writeAudit(client, {
             action,
             targetType,
             targetId ? String(targetId) : null,
-            null,
+            externalEventId ? String(externalEventId) : null,
             reason,
             details
         ]
