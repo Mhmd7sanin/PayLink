@@ -670,6 +670,86 @@ test("ignores paymentResult without validating it", () => {
     assert.deepEqual(result.discrepancies, []);
 });
 
+// --- Hard Case #7: paid at biller but marked FAILED in PayLink -------------
+// Canonical successful settlement results (Option B contract completion):
+// PAID, SUCCESS, SUCCEEDED, COMPLETED (result code compared case-insensitively;
+// payment/biller references themselves stay exact, never normalized).
+
+test("Hard Case #7: reports PAID_AT_BILLER_MARKED_FAILED when settlement says PAID but PayLink payment is FAILED", () => {
+    const payments = [makePayment({ status: "FAILED" })];
+    const settlementEntries = [makeSettlementEntry({ paymentResult: "PAID" })];
+
+    const result = comparePayments(payments, settlementEntries);
+
+    assert.deepEqual(result, {
+        summary: {
+            totalPayments: 1,
+            totalSettlementEntries: 1,
+            matchedCount: 0,
+            discrepancyCount: 1
+        },
+        matched: [],
+        discrepancies: [
+            {
+                discrepancyType: "PAID_AT_BILLER_MARKED_FAILED",
+                paymentReference: "PAY-20261215-000001",
+                billerReference: "EC-000001",
+                expectedAmountEGP: "350.00",
+                actualAmountEGP: "350.00",
+                reason: "Settlement reports payment PAY-20261215-000001 as paid (paymentResult: PAID) but PayLink payment is FAILED"
+            }
+        ]
+    });
+});
+
+test("Hard Case #7: every canonical successful paymentResult flags a FAILED payment", () => {
+    for (const paymentResult of ["PAID", "SUCCESS", "SUCCEEDED", "COMPLETED", "paid"]) {
+        const payments = [makePayment({ status: "FAILED" })];
+        const settlementEntries = [makeSettlementEntry({ paymentResult })];
+
+        const result = comparePayments(payments, settlementEntries);
+
+        assert.equal(result.summary.matchedCount, 0, paymentResult);
+        assert.equal(result.discrepancies.length, 1, paymentResult);
+        assert.equal(result.discrepancies[0].discrepancyType, "PAID_AT_BILLER_MARKED_FAILED", paymentResult);
+    }
+});
+
+test("Hard Case #7: a FAILED payment with a non-successful or absent paymentResult is not flagged as paid at biller", () => {
+    for (const paymentResult of ["FAILED", "REFUSED", null, undefined]) {
+        const payments = [makePayment({ status: "FAILED" })];
+        const settlementEntries = [makeSettlementEntry({ paymentResult })];
+
+        const result = comparePayments(payments, settlementEntries);
+
+        assert.equal(result.summary.matchedCount, 1, String(paymentResult));
+        assert.deepEqual(result.discrepancies, [], String(paymentResult));
+    }
+});
+
+test("Hard Case #7: a COMPLETED payment reported as PAID at the biller still matches", () => {
+    const payments = [makePayment({ status: "COMPLETED" })];
+    const settlementEntries = [makeSettlementEntry({ paymentResult: "PAID" })];
+
+    const result = comparePayments(payments, settlementEntries);
+
+    assert.equal(result.summary.matchedCount, 1);
+    assert.deepEqual(result.discrepancies, []);
+});
+
+test("Hard Case #7: AMOUNT_MISMATCH and PAID_AT_BILLER_MARKED_FAILED are both reported for a FAILED payment", () => {
+    const payments = [makePayment({ status: "FAILED" })];
+    const settlementEntries = [makeSettlementEntry({ paymentResult: "PAID", amountEGP: "340.00" })];
+
+    const result = comparePayments(payments, settlementEntries);
+
+    assert.equal(result.summary.matchedCount, 0);
+    assert.deepEqual(
+        result.discrepancies.map((d) => d.discrepancyType),
+        ["AMOUNT_MISMATCH", "PAID_AT_BILLER_MARKED_FAILED"]
+    );
+});
+
 test("reports MISSING_PAYMENT_REFERENCE for an entry with a null paymentReference and still reports the COMPLETED payment as missing", () => {
     const payments = [makePayment()];
     const settlementEntries = [makeSettlementEntry({ paymentReference: null })];

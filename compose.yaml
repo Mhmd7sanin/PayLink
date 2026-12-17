@@ -75,6 +75,38 @@ services:
       retries: 12
       start_period: 20s
 
+  reconciliation-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    container_name: paylink-reconciliation-worker
+
+    command: ["node", "services/reconciliation-worker/index.js"]
+
+    restart: unless-stopped
+
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-paylink}
+      DB_USER: ${DB_USER:-paylink}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-paylink}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
+      RABBITMQ_RECONNECT_BASE_DELAY_MS: ${RABBITMQ_RECONNECT_BASE_DELAY_MS:-1000}
+      RABBITMQ_RECONNECT_MAX_DELAY_MS: ${RABBITMQ_RECONNECT_MAX_DELAY_MS:-30000}
+
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+
 volumes:
   postgres_data:
   rabbitmq_data:
