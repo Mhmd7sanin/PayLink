@@ -22,8 +22,8 @@ function sendPayResult(res, result) {
 }
 
 // Builds the payments router. Dependencies are injectable for tests:
-// adapters, evaluateFraud, pool, and now — Sama's real fraud service
-// replaces the stub by exporting evaluateFraud from modules/fraud.
+// adapters, pool, and now. Fraud evaluation always goes through the
+// payments-facing adapter (fraud.stub.js) to the real Fraud service.
 function createPaymentsRouter(deps = {}) {
     const router = express.Router();
 

@@ -17,7 +17,7 @@ src/
     payments/    Payment lifecycle orchestration, idempotency, callback + retry handling
     integrations/ electroco/ aquaco/ topupnet/ netco/ adapters + factory (the only biller-aware code)
     fees/        Loads fee rules/promotions, delegates math to domain/fees
-    fraud/       Builds fraud context from DB, delegates decision to domain/fraud
+    fraud/       Maps caller-supplied account DTO, payment metrics, and limit policy into the domain context and delegates the decision to domain/fraud; performs no database access (Payments, the payment-table owner, loads the metrics)
     notifications/ Event publishing contracts + templates (sending lives in the worker)
     reconciliation/ Settlement comparison + discrepancy reports
   app.js         Express factory (routes mounted here as modules land)
@@ -49,6 +49,8 @@ Money representation depends on the boundary (see `src/domain/money.js`): pure/i
 ```js
 // accounts
 registerUser({ fullName, phone, password, role })            -> Account
+getAccountById(accountId, client?)                             -> Account (accountStatus, verificationLevel null for non-customers, blockedUntil ISO string | null; optional client reads inside the caller's transaction)
+applyTemporaryBlock(client, { accountId, blockedUntil, reason, paymentId }) -> Account (tx-aware fraud velocity block: sets blocked_until only, preserves ACTIVE status, never overwrites a longer block, audited as system actor)
 verifyUser(accountId)                                          -> Account (BASIC -> VERIFIED)
 blockAccount(actorAccountId, accountId, reason)                -> Account
 unblockAccount(actorAccountId, accountId, reason)              -> Account
@@ -73,6 +75,7 @@ updateService(actorAccountId, serviceId, patch)                -> Service
 //   HTTP role. ADMIN read endpoints additionally see DISABLED records via
 //   Catalog-private functions (not exported from catalog/index.js).
 
+
 // fees (src/modules/fees/index.js is the ONLY public surface; the services,
 // repositories and DTO mappers inside the module stay private)
 // Detailed contract: see "Fees module contract details" after this block.
@@ -87,9 +90,29 @@ createPromotion(actorAccountId, { billerId, name, startDate, endDate, isActive? 
 getActivePaymentLimitPolicy()                                    -> Promise<PaymentLimitPolicyDto>  // incl. limitPolicyId; fraud/payments consume
 updatePaymentLimitPolicy(actorAccountId, policy)                 -> Promise<PaymentLimitPolicyDto>  // admin, VERSIONED + audited tx
 
-// fraud (wraps domain/fraud with DB-loaded context)
-evaluateFraud({ account, billAmountEGP, limitPolicy, now })    -> domain result { allowed, code, reason, blockedUntil }
-//   loads: blocked state, today's paid bill-amount total, payments in velocity window
+
+// fraud (maps caller-supplied context, delegates decision to domain/fraud; no DB access)
+evaluateFraud({ account, billAmountEGP, limitPolicy, dailyPaidAmountEGP, paymentsLastMinute, now })
+                                                               -> domain result { allowed, code, reason, blockedUntil }
+//   account: Accounts DTO (blockedUntil key always present: null | ISO string)
+//   limitPolicy: PaymentLimitPolicyDto returned by Fees (see mapping below — the old domain-camelCase shape is NOT accepted)
+//   dailyPaidAmountEGP: eligible previous bill amounts today, EXCLUDING current INITIATED (domain adds billAmountEGP)
+//   paymentsLastMinute: attempts within limitPolicy.velocityWindowSeconds, INCLUDING current INITIATED (sixth attempt rejected at max 5)
+//   Service strictly validates explicit accountStatus (ACTIVE|BLOCKED), present blockedUntil (null | ISO string), and explicit metrics; synchronous
+
+// limitPolicy: PaymentLimitPolicyDto returned by Fees.
+// Fraud maps it to the domain/fraud policy shape:
+//
+// minSinglePaymentEGP    -> minSinglePayment
+// maxSinglePaymentEGP    -> maxSinglePayment
+// basicDailyLimitEGP     -> basicDailyLimit
+// verifiedDailyLimitEGP  -> verifiedDailyLimit
+//
+// maxPaymentsInWindow, velocityWindowSeconds,
+// blockDurationMinutes are forwarded unchanged.
+//
+// limitPolicyId is retained by Payments.
+// isActive is metadata and is not passed to the domain.
 
 // payments
 createInquiry({ customerAccountId, serviceId, input })         -> InquiryResponse // adapter.inquire + fees.getFeeQuote

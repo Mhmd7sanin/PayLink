@@ -1,40 +1,33 @@
-const { checkFraud } = require("../../domain/fraud");
-
-// TEMPORARY fraud boundary (frozen contract, contracts §2):
-// evaluateFraud({ account, billAmountEGP, limitPolicy, now })
-//   -> { allowed, code, reason, blockedUntil }
-// Sama's real src/modules/fraud service will load the DB context
-// (today's paid total, velocity count, active policy) and replace this
-// stub. Payments must only depend on this signature — never on where
-// the context numbers come from. Until then, daily/velocity counters
-// are zero-filled from the caller-provided fields when present.
-
+const { evaluateFraud: evaluateFraudWithRealService } = require("../fraud");
 const { getActivePaymentLimitPolicy } = require("../fees");
 
-// Evaluates fraud via the pure domain chain with stub-loaded context.
-async function evaluateFraud({ account, billAmountEGP, dailyPaidAmountEGP = "0", paymentsLastMinute = 0, limitPolicy, now = new Date() } = {}) {
-    if (!account) {
-        throw new TypeError("evaluateFraud requires an account");
-    }
-
+// Payments-facing fraud boundary: delegates to the real Fraud service
+// (src/modules/fraud/index.js -> evaluateFraud). This adapter's only job is
+// supplying the active limit policy from Fees' public API when the caller
+// did not provide one. The Fees-to-domain policy mapping lives solely in
+// the Fraud service, and the domain is never called from here.
+//
+// Daily/velocity metrics are Payments-owned context and are forwarded
+// unchanged: when the caller does not provide them, the Fraud service's
+// strict validation errors surface instead of silently defaulting to zero.
+// (Payment-metric queries are the Payments integration dependency — see
+// the Fraud integration plan; they are not invented here.)
+async function evaluateFraud({
+    account,
+    billAmountEGP,
+    dailyPaidAmountEGP,
+    paymentsLastMinute,
+    limitPolicy,
+    now
+} = {}) {
     const policy = limitPolicy || (await getActivePaymentLimitPolicy());
 
-    return checkFraud({
-        accountStatus: account.accountStatus || account.account_status || "ACTIVE",
-        blockedUntil: account.blockedUntil || account.blocked_until || null,
-        verificationLevel: account.verificationLevel || account.verification_level || "BASIC",
+    return evaluateFraudWithRealService({
+        account,
         billAmountEGP,
+        limitPolicy: policy,
         dailyPaidAmountEGP,
         paymentsLastMinute,
-        limitPolicy: {
-            minSinglePayment: policy.minSinglePaymentEGP ?? policy.minSinglePayment,
-            maxSinglePayment: policy.maxSinglePaymentEGP ?? policy.maxSinglePayment,
-            basicDailyLimit: policy.basicDailyLimitEGP ?? policy.basicDailyLimit,
-            verifiedDailyLimit: policy.verifiedDailyLimitEGP ?? policy.verifiedDailyLimit,
-            maxPaymentsInWindow: policy.maxPaymentsInWindow,
-            velocityWindowSeconds: policy.velocityWindowSeconds,
-            blockDurationMinutes: policy.blockDurationMinutes
-        },
         now
     });
 }

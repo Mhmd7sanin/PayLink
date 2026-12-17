@@ -7,18 +7,60 @@ const { HttpError } = require("../errors");
 const ROLES = ["CUSTOMER", "AGENT", "SUPPORT_EMPLOYEE", "ADMIN"];
 const ACCOUNT_STATUSES = ["ACTIVE", "BLOCKED"];
 
-// Loads an account row or throws a 404 ACCOUNT_NOT_FOUND error.
-async function getAccountRowOr404(accountId) {
-    const row = await usersRepository.findAccountById(accountId);
+// Loads an account row or throws a 404 ACCOUNT_NOT_FOUND error. Pass a
+// transaction client to read inside the caller's transaction.
+async function getAccountRowOr404(accountId, client) {
+    const row = await usersRepository.findAccountById(accountId, client);
     if (!row) {
         throw new HttpError(404, "ACCOUNT_NOT_FOUND", "Account not found");
     }
     return row;
 }
 
-// Returns the public account object for an account id.
-async function getAccountById(accountId) {
-    return toAccountDto(await getAccountRowOr404(accountId));
+// Returns the public account object for an account id. Pass a transaction
+// client to read a consistent in-transaction snapshot.
+async function getAccountById(accountId, client) {
+    return toAccountDto(await getAccountRowOr404(accountId, client));
+}
+
+// Applies a temporary (fraud velocity) block inside the caller's transaction:
+// sets blocked_until only (account_status is preserved, so the block expires
+// automatically), never overwrites a longer existing block, and writes the
+// audit row in the same transaction. This is a system action, so the audit
+// actor is null (no invented customer actor).
+async function applyTemporaryBlock(client, { accountId, blockedUntil, reason = null, paymentId = null } = {}) {
+    if (!client || typeof client.query !== "function") {
+        throw new TypeError("applyTemporaryBlock requires a transaction client");
+    }
+    if (!accountId) {
+        throw new TypeError("accountId is required");
+    }
+
+    const blockedDate = blockedUntil instanceof Date ? blockedUntil : new Date(blockedUntil);
+    if (!blockedUntil || Number.isNaN(blockedDate.getTime())) {
+        throw new TypeError(`Invalid blockedUntil: ${String(blockedUntil)}`);
+    }
+
+    const existing = await usersRepository.findAccountById(accountId, client);
+    if (!existing) {
+        throw new HttpError(404, "ACCOUNT_NOT_FOUND", "Account not found");
+    }
+
+    const applied =
+        !existing.blocked_until || new Date(existing.blocked_until).getTime() < blockedDate.getTime();
+    const updated = await usersRepository.setBlockedUntil(client, accountId, blockedDate);
+
+    await writeAudit(client, {
+        actorAccountId: null,
+        paymentId: paymentId || null,
+        action: "ACCOUNT_TEMPORARILY_BLOCKED",
+        targetType: "Account",
+        targetId: accountId,
+        reason: reason || "Temporary block applied by fraud velocity check",
+        details: JSON.stringify({ blockedUntil: blockedDate.toISOString(), applied })
+    });
+
+    return toAccountDto(updated);
 }
 
 // Upgrades a BASIC customer to VERIFIED (with audit) and returns the account.
@@ -87,5 +129,6 @@ module.exports = {
     getAccountById,
     verifyUser,
     blockAccount,
-    unblockAccount
+    unblockAccount,
+    applyTemporaryBlock
 };

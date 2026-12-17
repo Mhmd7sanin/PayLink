@@ -234,6 +234,62 @@ async function findUnknownPayments(client, limit = 50) {
     return result.rows;
 }
 
+// Per-customer transaction-scoped advisory lock serializing one customer's
+// INITIATED -> metrics -> fraud -> hold sequence, so concurrent attempts
+// cannot bypass daily/velocity limits (READ COMMITTED cannot see other
+// transactions' uncommitted INITIATED rows). The lock is released at
+// COMMIT/ROLLBACK; different customers use different keys. Seed 987654323
+// is distinct from the migration lock (987654321) and the fees
+// payment-limit update lock (987654322). Must be the first lock taken in
+// the payment transaction (before the wallet FOR UPDATE in holdFunds).
+async function acquireCustomerPaymentLock(client, customerAccountId) {
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 987654323))", [
+        String(customerAccountId)
+    ]);
+}
+
+// Sum of eligible previous bill amounts for the current Africa/Cairo
+// business day, excluding the current payment. Eligible statuses are the
+// money-committed states; INITIATED/REJECTED/FAILED/REFUNDED never count.
+// Returns a formatted EGP string ("0.00" when nothing qualifies).
+async function getDailyPaidBillAmount(client, { customerAccountId, currentPaymentId, now }) {
+    const result = await client.query(
+        `SELECT COALESCE(SUM(bill_amount), 0) AS total
+         FROM payment
+         WHERE customer_account_id = $1
+           AND payment_id <> $2
+           AND status IN ('FUNDS_HELD', 'SENT_TO_BILLER', 'COMPLETED', 'UNKNOWN')
+           AND created_at >= (date_trunc('day', ($3::timestamptz AT TIME ZONE 'Africa/Cairo')) AT TIME ZONE 'Africa/Cairo')
+           AND created_at < ((date_trunc('day', ($3::timestamptz AT TIME ZONE 'Africa/Cairo')) + interval '1 day') AT TIME ZONE 'Africa/Cairo')
+           AND created_at <= $3`,
+        [customerAccountId, currentPaymentId, now]
+    );
+    return formatEGP(result.rows[0].total);
+}
+
+// Count of prior payment attempts (any status: every row is one attempt,
+// including rejected/failed ones) inside the velocity window
+// (now - windowSeconds, now], excluding the current payment. The caller
+// adds 1 for the current INITIATED attempt. COUNT comes back as a string
+// (int8); it is converted and validated as a safe integer here.
+async function countPaymentAttemptsInWindow(client, { customerAccountId, currentPaymentId, now, windowSeconds }) {
+    const result = await client.query(
+        `SELECT COUNT(*) AS attempts
+         FROM payment
+         WHERE customer_account_id = $1
+           AND payment_id <> $2
+           AND created_at > ($3::timestamptz - ($4::int * interval '1 second'))
+           AND created_at <= $3::timestamptz`,
+        [customerAccountId, currentPaymentId, now, windowSeconds]
+    );
+
+    const attempts = Number(result.rows[0].attempts);
+    if (!Number.isSafeInteger(attempts) || attempts < 0) {
+        throw new TypeError(`Invalid payment attempt count: ${String(result.rows[0].attempts)}`);
+    }
+    return attempts;
+}
+
 module.exports = {
     insertInquiry,
     findInquiryById,
@@ -247,5 +303,8 @@ module.exports = {
     findPaymentEventByExternalId,
     listPaymentEvents,
     insertCommission,
-    findUnknownPayments
+    findUnknownPayments,
+    acquireCustomerPaymentLock,
+    getDailyPaidBillAmount,
+    countPaymentAttemptsInWindow
 };
