@@ -43,4 +43,18 @@ function toInquiryDto(row) {
     };
 }
 
-module.exports = { toPaymentDto, toPaymentEventDto, toInquiryDto };
+// Maps an audit_log DB row to its API object.
+function toAuditLogDto(row) {
+    return {
+        logId: row.log_id,
+        actorAccountId: row.actor_account_id || null,
+        action: row.action,
+        targetType: row.target_type || null,
+        targetId: row.target_id || null,
+        reason: row.reason || null,
+        details: row.details || null,
+        occurredAt: new Date(row.occurred_at).toISOString()
+    };
+}
+
+module.exports = { toPaymentDto, toPaymentEventDto, toInquiryDto, toAuditLogDto };

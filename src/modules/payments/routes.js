@@ -89,6 +89,15 @@ function createPaymentsRouter(deps = {}) {
         })
     );
 
+    // GET /admin/payments/{paymentReference}/audit — audit trail (support/admin).
+    router.get(
+        "/admin/payments/:paymentReference/audit",
+        requireAuth("SUPPORT_EMPLOYEE", "ADMIN"),
+        route(async (req, res) => {
+            res.json(await service.getPaymentAudit(req.params.paymentReference, deps));
+        })
+    );
+
     // POST /callbacks/top-up-net — async biller callback (secret-checked, deduped).
     router.post(
         "/callbacks/top-up-net",

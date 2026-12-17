@@ -290,7 +290,32 @@ async function countPaymentAttemptsInWindow(client, { customerAccountId, current
     return attempts;
 }
 
+// Lists audit rows for one payment, oldest first (Admin Console trail).
+async function listPaymentAudit(paymentId, client) {
+    const result = await client.query(
+        `SELECT log_id, actor_account_id, payment_id, action, target_type,
+                target_id, external_event_id, occurred_at, reason, details
+         FROM audit_log
+         WHERE payment_id = $1
+         ORDER BY occurred_at ASC,
+                  CASE action
+                      WHEN 'PAYMENT_INITIATED' THEN 0
+                      WHEN 'PAYMENT_FUNDS_HELD' THEN 1
+                      WHEN 'PAYMENT_SENT_TO_BILLER' THEN 2
+                      WHEN 'PAYMENT_UNKNOWN' THEN 3
+                      WHEN 'PAYMENT_COMPLETED' THEN 4
+                      WHEN 'PAYMENT_FAILED' THEN 4
+                      WHEN 'PAYMENT_REJECTED' THEN 4
+                      WHEN 'PAYMENT_REFUNDED' THEN 5
+                      ELSE 6
+                  END, log_id ASC`,
+        [paymentId]
+    );
+    return result.rows;
+}
+
 module.exports = {
+    listPaymentAudit,
     insertInquiry,
     findInquiryById,
     findInquiryInputs,

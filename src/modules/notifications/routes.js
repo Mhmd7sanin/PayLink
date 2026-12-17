@@ -35,6 +35,17 @@ function createNotificationsRouter({ getSystemStatus, systemStatusDependencies }
         })
     );
 
+    // GET /admin/notifications — notifications with delivery attempts
+    // for the Admin Console trace view (SUPPORT/ADMIN only).
+    router.get(
+        "/admin/notifications",
+        requireAuth("SUPPORT_EMPLOYEE", "ADMIN"),
+        route(async (req, res) => {
+            const { listNotifications } = require("./notifications.service");
+            res.json(await listNotifications(req.query));
+        })
+    );
+
     return router;
 }
 

@@ -34,16 +34,32 @@ let testPool;
 let sequence = 0;
 let brokerAvailable = false;
 
-function rabbitMqUrl() {
+const TEST_VHOST = "paylink_test";
+
+function rabbitMqUrl(vhost = TEST_VHOST) {
     const { host, port, user, password } = config.rabbitmq;
-    return `amqp://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${host}:${port}`;
+    return `amqp://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${host}:${port}/${vhost}`;
+}
+
+// Ensures the isolated test vhost exists (the Compose reconciliation
+// worker consumes the default vhost, so the test must never share it).
+async function ensureTestVhost() {
+    const { host, user, password } = config.rabbitmq;
+    const auth = Buffer.from(`${user}:${password}`).toString("base64");
+    const response = await fetch(
+        `http://${host}:15672/api/vhosts/${TEST_VHOST}`,
+        { method: "PUT", headers: { Authorization: `Basic ${auth}` } }
+    );
+    if (!response.ok && response.status !== 201 && response.status !== 204) {
+        throw new Error(`Failed to create RabbitMQ test vhost: HTTP ${response.status}`);
+    }
 }
 
 async function probeBroker() {
     let timer;
     try {
         const connection = await Promise.race([
-            amqplib.connect(rabbitMqUrl()),
+            amqplib.connect(rabbitMqUrl("/")),
             new Promise((_, reject) => {
                 timer = setTimeout(() => reject(new Error("RabbitMQ probe timed out")), 5000);
             })
@@ -61,6 +77,9 @@ before(async () => {
     testPool = await createTestPool();
     app = createApp();
     brokerAvailable = await probeBroker();
+    if (brokerAvailable) {
+        await ensureTestVhost();
+    }
 });
 
 after(async () => {
@@ -146,7 +165,12 @@ test("producer -> RabbitMQ -> worker -> service -> database generates a report w
         ]
     };
 
-    const worker = createReconciliationWorker({ logger: console });
+    const worker = createReconciliationWorker({
+        logger: console,
+        connectionFactory: () => amqplib.connect(rabbitMqUrl())
+    });
+    let publishConnection;
+    let redeliverConnection;
     try {
         await worker.start();
         const deadline = Date.now() + 10000;
@@ -155,7 +179,12 @@ test("producer -> RabbitMQ -> worker -> service -> database generates a report w
         }
         assert.equal(worker.isRunning(), true);
 
-        assert.equal(await publishSettlementSubmitted(payload), true);
+        publishConnection = await amqplib.connect(rabbitMqUrl());
+        const publishChannel = await publishConnection.createChannel();
+        // Keep the publish connection open until the worker has consumed:
+        // closing it immediately after a fire-and-forget publish can lose
+        // the message before the broker routes it.
+        assert.equal(await publishSettlementSubmitted(payload, { channel: publishChannel }), true);
         const batch = await waitForBatch(fileName);
         assert.ok(batch, "worker persisted the published settlement");
         assert.equal(batch.status, "PROCESSED");
@@ -174,7 +203,9 @@ test("producer -> RabbitMQ -> worker -> service -> database generates a report w
         assert.deepEqual(discrepancies.rows.map((r) => r.discrepancy_type), ["AMOUNT_MISMATCH"]);
 
         // Redeliver the identical event: still exactly one batch/report.
-        assert.equal(await publishSettlementSubmitted(payload), true);
+        redeliverConnection = await amqplib.connect(rabbitMqUrl());
+        const redeliverChannel = await redeliverConnection.createChannel();
+        assert.equal(await publishSettlementSubmitted(payload, { channel: redeliverChannel }), true);
         await sleep(2000);
         const counts = await testPool.query(
             `SELECT
@@ -198,6 +229,8 @@ test("producer -> RabbitMQ -> worker -> service -> database generates a report w
         assert.equal(ledger.rows[0].count, 0);
     } finally {
         await worker.stop();
+        if (publishConnection) await publishConnection.close().catch(() => {});
+        if (redeliverConnection) await redeliverConnection.close().catch(() => {});
         await closePublisher().catch(() => {});
     }
 });
