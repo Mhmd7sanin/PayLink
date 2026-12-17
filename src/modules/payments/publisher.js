@@ -50,7 +50,11 @@ async function publishPaymentEvent(eventName, payment, extra = {}) {
             ...extra
         };
 
-        channel.publish(EXCHANGE_NAME, eventName, Buffer.from(JSON.stringify(payload)), {
+        // Worker contract: envelope { name, payload } — the flat shape is
+        // ACK-dropped as poison by services/notifications-worker.
+        const envelope = { name: eventName, payload };
+
+        channel.publish(EXCHANGE_NAME, eventName, Buffer.from(JSON.stringify(envelope)), {
             persistent: true,
             contentType: "application/json"
         });
