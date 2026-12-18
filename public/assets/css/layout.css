@@ -106,11 +106,11 @@
 
 .page {
   max-width: var(--wrap);
-  margin: 24px auto 48px;
+  margin: 28px auto 56px;
   padding: 0 24px;
   display: grid;
   grid-template-columns: minmax(0, 1fr); /* wide tables scroll inside, never widen the page */
-  gap: 24px;
+  gap: 28px;
 }
 .page > * { animation: rise 0.55s var(--ease-enter) both; }
 .page > *:nth-child(2) { animation-delay: 0.06s; }
@@ -122,7 +122,7 @@
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  padding: 28px;
+  padding: 32px;
   box-shadow: var(--shadow-card);
 }
 .card:last-child { border-bottom: 1px solid var(--line); }

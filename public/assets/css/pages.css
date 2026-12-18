@@ -63,14 +63,14 @@
 
 /* Auth: one card, brand panel left (hairline), form right. */
 .auth-shell { display: grid; grid-template-columns: 1fr 1.05fr; padding: 0; overflow: hidden; }
-.auth-brand-panel { background: var(--surface-2); padding: 36px 32px; display: grid; align-content: start; gap: 14px; border-right: 1px solid var(--line); }
+.auth-brand-panel { background: var(--surface-2); padding: 40px 36px; display: grid; align-content: start; gap: 14px; border-right: 1px solid var(--line); }
 .auth-brand-panel img { width: 56px; height: 56px; }
 .auth-brand-panel h2 { margin: 0; font-size: 1.8rem; }
 .auth-brand-panel p { color: var(--ink-2); line-height: 1.6; margin: 0; }
 .auth-brand-panel ul { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; color: var(--ink-2); line-height: 1.5; }
 .auth-brand-panel li { display: flex; gap: 10px; align-items: baseline; }
 .auth-brand-panel li::before { content: "✓"; color: var(--accent-text); font-weight: 800; flex: 0 0 auto; }
-.auth-form-side { padding: 36px 32px; }
+.auth-form-side { padding: 40px 36px; }
 .auth-form-side h2 { margin-bottom: 18px; }
 .auth-switch { text-align: center; color: var(--muted); margin: 18px 0 0; font-size: 0.94rem; }
 .auth-switch a {
@@ -83,13 +83,13 @@
 .auth-wrap { max-width: 920px; margin: 18px auto 0; width: 100%; }
 
 /* Admin console: section rail + one panel (table, then the full account). */
-.console { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 28px; margin-top: 20px; }
+.console { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 36px; margin-top: 24px; }
 .console-rail { position: sticky; top: 24px; align-self: start; display: grid; gap: 2px; }
 .rail-title { margin: 14px 10px 4px; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
 .rail-title:first-child { margin-top: 0; }
 .rail-item {
   display: flex; justify-content: space-between; align-items: center; gap: 8px;
-  min-height: 40px; padding: 8px 10px; border-radius: var(--r-md);
+  min-height: 42px; padding: 9px 12px; border-radius: var(--r-md);
   color: var(--ink-2); text-decoration: none; font-weight: 500;
   transition: background-color 0.125s var(--ease), color 0.125s var(--ease);
 }
@@ -98,7 +98,7 @@
 .rail-count { font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .console-panel { min-width: 0; }
 
-.panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 10px; }
+.panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
 .panel-head h3, .panel-head h4 { margin: 0; }
 .panel-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .panel-tools input { min-height: 40px; width: 240px; }
@@ -113,10 +113,10 @@
 .data-table { width: 100%; border-collapse: collapse; font-size: 0.93rem; }
 .data-table th {
   text-align: left; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em;
-  color: var(--muted); font-weight: 650; padding: 10px 14px;
+  color: var(--muted); font-weight: 650; padding: 11px 16px;
   border-bottom: 1px solid var(--line); background: var(--surface-2); white-space: nowrap;
 }
-.data-table td { padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.data-table td { padding: 13px 16px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .data-table tbody tr:last-child td { border-bottom: 0; }
 .row-link { cursor: pointer; transition: background-color 0.125s var(--ease); }
 .row-link:hover { background: var(--surface-2); }
@@ -149,11 +149,11 @@
 .detail-head { display: flex; align-items: center; gap: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
 .detail-identity h3 { margin: 0; }
 .detail-chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 0; }
-.detail-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 24px; margin: 18px 0; }
+.detail-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px 28px; margin: 22px 0 28px; }
 .detail-facts > div { display: grid; gap: 2px; }
 .detail-facts dt { font-size: 0.78rem; font-weight: 650; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
 .detail-facts dd { margin: 0; overflow-wrap: anywhere; }
-.detail-grid { display: grid; gap: 28px; }
+.detail-grid { display: grid; gap: 36px; }
 .dossier { margin-top: 20px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-card); overflow: hidden; }
 .dossier .panel-head { margin: 0; padding: 14px 18px; background: var(--surface-2); border-bottom: 1px solid var(--line); align-items: center; }
 .dossier-body { padding: 18px; }
@@ -194,6 +194,45 @@
 .demo-chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
 .demo-chip { font-size: 0.85rem; padding: 8px 12px; min-height: 40px; }
 
+/* Reconciliation report: one card per discrepancy, closable with a note. */
+.report-head {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap;
+  padding: 18px 20px; background: var(--surface-2);
+  border: 1px solid var(--line); border-radius: var(--r-lg); margin-top: 16px;
+}
+.report-head h4 { margin: 0 0 2px; }
+.report-head p { margin: 0; font-size: 0.88rem; }
+.report-counts { display: flex; gap: 6px; flex-wrap: wrap; }
+.discrepancy-list { display: grid; gap: 12px; margin-top: 12px; }
+.discrepancy {
+  border: 1px solid var(--line); border-left: 3px solid var(--warning);
+  border-radius: var(--r-lg); padding: 18px 20px; background: var(--surface);
+}
+.discrepancy.is-closed { border-left-color: var(--success); opacity: 0.92; }
+.discrepancy-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.discrepancy-hint { margin: 4px 0 0; color: var(--ink-2); font-size: 0.9rem; }
+.discrepancy-reason { margin: 8px 0; font-size: 0.92rem; }
+.discrepancy-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 18px; margin: 8px 0; }
+.discrepancy-facts dt { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 650; }
+.discrepancy-facts dd { margin: 0; overflow-wrap: anywhere; }
+.resolve-form {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px;
+}
+.resolve-form select { width: auto; min-width: 130px; min-height: 40px; }
+.resolve-form input { flex: 1 1 220px; min-height: 40px; }
+.resolve-form .form-error { flex: 1 1 100%; margin: 0; }
+.resolution-note { margin: 8px 0 0; font-size: 0.9rem; }
+.copy-btn {
+  border: 1px solid var(--line); background: var(--surface); color: var(--muted);
+  font: inherit; font-size: 0.72rem; font-weight: 650; padding: 2px 7px; border-radius: var(--r-sm);
+  cursor: pointer; vertical-align: middle;
+  transition: color 0.125s var(--ease), border-color 0.125s var(--ease);
+}
+.copy-btn:hover { color: var(--accent-text); border-color: var(--accent); }
+.inline-check { display: flex; align-items: center; gap: 8px; align-self: end; min-height: 48px; margin: 0; }
+.inline-check input { width: 18px; height: 18px; min-height: 0; accent-color: var(--accent); }
+
 /* Agent customer lookup: phone number in, the customer's details out. */
 .agent-lookup { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
 .agent-lookup label { flex: 1 1 240px; margin: 0; }
@@ -209,6 +248,23 @@
 .resolved-meta small { color: var(--muted); }
 .resolved-meta small:first-of-type { color: var(--ink-2); }
 .resolved-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* Payment details dialog: a head that stays, a body that scrolls. */
+.payment-dialog {
+  padding: 0;
+  width: min(720px, calc(100% - 32px));
+  max-height: 85vh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+}
+.payment-dialog:not([open]) { display: none; }
+.dialog-head {
+  display: flex; justify-content: space-between; align-items: center; gap: 16px;
+  padding: 16px 20px; border-bottom: 1px solid var(--line); background: var(--surface-2);
+}
+.dialog-head h2 { margin: 0; font-size: 1.15rem; }
+.dialog-body { padding: 20px; overflow-y: auto; }
 
 /* Native dialog for the "not a customer" case. */
 .app-dialog {

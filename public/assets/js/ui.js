@@ -93,6 +93,26 @@ export function setError(element, message) {
     if (element) element.textContent = message || "";
 }
 
+// Native <dialog> helpers: modal where supported, the open attribute as
+// the plain fallback.
+export function openDialog(dialog) {
+    if (!dialog) return;
+    if (typeof dialog.showModal === "function") {
+        if (!dialog.open) dialog.showModal();
+    } else {
+        dialog.setAttribute("open", "");
+    }
+}
+
+export function closeDialog(dialog) {
+    if (!dialog) return;
+    if (typeof dialog.close === "function") {
+        dialog.close();
+    } else {
+        dialog.removeAttribute("open");
+    }
+}
+
 /**
  * Renders a GitHub-Actions-style vertical timeline from payment_event rows.
  * Durations are computed here from timestamps — the backend stays the

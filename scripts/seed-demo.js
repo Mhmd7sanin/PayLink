@@ -173,12 +173,60 @@ async function seedDemoData(pool) {
         );
 
         await client.query("COMMIT");
-        console.log("Demo seed applied (accounts 01000000001-01000000005 / DemoPass123!).");
     } catch (error) {
         await client.query("ROLLBACK");
         throw error;
     } finally {
         client.release();
+    }
+
+    // After the commit: the settlement service reads the demo payment on its
+    // own connections, so it must already be visible.
+    await seedReconciliationDemo();
+    console.log("Demo seed applied (accounts 01000000001-01000000005 / DemoPass123!).");
+}
+
+// Two settlement batches for the Reconciliation console, one clean and one
+// with real problems to solve (wrong amount + unknown reference). Idempotent:
+// the submission id is a content hash, so a re-run returns the existing
+// reports instead of duplicating them.
+async function seedReconciliationDemo() {
+    const reconciliation = require("../src/modules/reconciliation");
+    const pool = require("../src/db/pool");
+
+    const admin = await pool.query(
+        "SELECT a.account_id FROM account a JOIN app_user u ON u.user_id = a.user_id WHERE u.phone = '01000000005'"
+    );
+    const actorAccountId = admin.rows[0]?.account_id || null;
+    const billerId = "10000000-0000-4000-8000-000000000001"; // seeded ElectroCo
+
+    const demoBatches = [
+        {
+            billerId,
+            settlementDate: "2026-12-18",
+            fileName: "demo-electroco-clean.json",
+            entries: [
+                { paymentReference: "PAY-DEMO-0001", billerReference: "EC-DEMO-0001", amountEGP: "350.00", paymentResult: "PAID" }
+            ]
+        },
+        {
+            billerId,
+            settlementDate: "2026-12-18",
+            fileName: "demo-electroco-problems.json",
+            entries: [
+                { paymentReference: "PAY-DEMO-0001", billerReference: "EC-DEMO-0001", amountEGP: "351.00", paymentResult: "PAID" },
+                { paymentReference: "PAY-NOT-A-REAL-REF", billerReference: "EC-999", amountEGP: "10.00", paymentResult: "PAID" }
+            ]
+        }
+    ];
+
+    for (const settlement of demoBatches) {
+        try {
+            await reconciliation.submitSettlement(settlement, { actorAccountId });
+        } catch (error) {
+            // A missing demo payment (partial DB) must never stop the app.
+            console.error(`Demo reconciliation seed skipped (${settlement.fileName}): ${error.message}`);
+        }
     }
 }
 

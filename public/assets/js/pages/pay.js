@@ -58,53 +58,39 @@ function newIdempotencyKey() {
     return state.idempotencyKey;
 }
 
-// Loads billers with their services and renders clickable biller cards.
+// Loads only the services that are fully configured (deployed biller adapter
+// and an active fee rule) and renders them as clickable cards.
 async function loadBillers() {
     const box = $("billersList");
     try {
-        const billers = await apiRequest("/billers");
-        if (!billers.length) {
-            box.innerHTML = `<span class="muted">No active billers yet.</span>`;
+        const services = await apiRequest("/payable-services");
+        if (!services.length) {
+            box.innerHTML = `<span class="muted">No services are available to pay right now.</span>`;
             return;
         }
 
-        const withServices = await Promise.all(
-            billers.map(async (biller) => {
-                try {
-                    const services = await apiRequest(`/billers/${biller.billerId}/services`);
-                    return { ...biller, services };
-                } catch {
-                    return { ...biller, services: [] };
-                }
-            })
-        );
-
-        for (const biller of withServices) {
-            for (const service of biller.services || []) {
-                state.servicesById.set(service.serviceId, { ...service, billerCode: biller.billerCode, billerName: biller.name });
-            }
+        for (const service of services) {
+            state.servicesById.set(service.serviceId, service);
         }
 
         box.classList.remove("chip-row");
         box.classList.add("biller-grid");
-        box.innerHTML = withServices
-            .flatMap((biller) =>
-                (biller.services || []).map(
-                    (service) => `
+        box.innerHTML = services
+            .map(
+                (service) => `
                     <button type="button" class="biller-card" data-service-id="${escapeHtml(service.serviceId)}">
-                      <strong>${escapeHtml(biller.name)}</strong>
-                      <span>${escapeHtml(service.name)}</span>
-                      <small>${escapeHtml(biller.billerCode)} · ${(service.inputFields || []).map((f) => escapeHtml(f.fieldName)).join(", ") || "no fields"}</small>
+                      <strong>${escapeHtml(service.billerName)}</strong>
+                      <span>${escapeHtml(service.serviceName)}</span>
+                      <small>${escapeHtml(service.billerCode)} · ${(service.inputFields || []).map((f) => escapeHtml(f.fieldName)).join(", ") || "no fields"}</small>
                     </button>`
-                )
             )
-            .join("") || `<span class="muted">No services available.</span>`;
+            .join("");
 
         box.querySelectorAll("[data-service-id]").forEach((card) => {
             card.addEventListener("click", () => selectService(card.dataset.serviceId));
         });
     } catch (error) {
-        box.innerHTML = `<span class="muted">Billers unavailable (${escapeHtml(error.message)}).</span>`;
+        box.innerHTML = `<span class="muted">Services unavailable (${escapeHtml(error.message)}).</span>`;
     }
 }
 

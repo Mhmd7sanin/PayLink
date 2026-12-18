@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="PayLink Admin Console: customers, payment investigations, notifications, reconciliation and system status.">
+  <meta name="description" content="PayLink Admin Console: accounts, settlement reconciliation and system status.">
   <meta name="page-type" content="software">
   <meta name="site-kind" content="software">
   <meta name="theme-color" content="#0a1626">
   <meta property="og:title" content="PayLink — Admin Console">
-  <meta property="og:description" content="Customers, investigations, notifications and reconciliation.">
+  <meta property="og:description" content="Accounts, settlement reconciliation and system status.">
   <meta property="og:type" content="website">
   <title>PayLink — Admin Console</title>
   <link rel="icon" href="/assets/img/favicon.svg">
@@ -43,10 +43,12 @@
           <a class="rail-item" data-section="support" href="#support">Support <span class="rail-count" data-count-for="SUPPORT_EMPLOYEE">…</span></a>
           <a class="rail-item" data-section="admins" href="#admins">Admins <span class="rail-count" data-count-for="ADMIN">…</span></a>
           <p class="rail-title">Operations</p>
-          <a class="rail-item" data-section="investigation" href="#investigation">Payment investigation</a>
-          <a class="rail-item" data-section="notifications" href="#notifications">Notifications</a>
           <a class="rail-item" data-section="reconciliation" href="#reconciliation">Reconciliation</a>
           <a class="rail-item" data-section="system" href="#system">System status</a>
+          <p class="rail-title" data-admin-only>Configuration</p>
+          <a class="rail-item" data-admin-only data-section="config" href="#config">Fees</a>
+          <a class="rail-item" data-admin-only data-section="billers" href="#billers">Billers</a>
+          <a class="rail-item" data-admin-only data-section="services" href="#services">Services</a>
         </nav>
 
         <div class="console-panel">
@@ -63,64 +65,166 @@
                   <button type="button" id="loadCustomers" class="secondary">Refresh list</button>
                 </div>
               </div>
+              <div class="search-row">
+                <input id="paymentRefSearch" placeholder="Trace a payment by reference, e.g. PAY-…" aria-label="Payment reference">
+                <button type="button" id="tracePaymentButton" class="secondary">Trace payment</button>
+              </div>
               <div id="accountsTableWrap" class="table-wrap" aria-live="polite">
                 <p class="muted">Loading accounts…</p>
+              </div>
+
+              <div class="panel create-account">
+                <div class="panel-head">
+                  <div>
+                    <h4>Add an account</h4>
+                    <p class="muted" id="createAccountHint">Onboard a customer or an agent with their first password.</p>
+                  </div>
+                  <button type="button" id="toggleCreateAccount" class="secondary">New account</button>
+                </div>
+                <form id="createAccountForm" hidden>
+                  <div class="grid two">
+                    <label>Full name<input id="newAccountName" required autocomplete="off"></label>
+                    <label>Phone number<input id="newAccountPhone" required inputmode="tel" autocomplete="off" placeholder="0100…"></label>
+                    <label>First password<input id="newAccountPassword" type="password" required minlength="8" autocomplete="new-password"></label>
+                    <label>Role<select id="newAccountRole"></select></label>
+                    <label id="newAccountLevelLabel">Verification
+                      <select id="newAccountLevel">
+                        <option value="BASIC">BASIC (5,000 EGP/day)</option>
+                        <option value="VERIFIED">VERIFIED (30,000 EGP/day)</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="row-actions">
+                    <button class="primary" type="submit">Create account</button>
+                    <button type="button" id="cancelCreateAccount" class="secondary">Cancel</button>
+                  </div>
+                  <p class="form-error" id="newAccountError" role="alert"></p>
+                  <p class="form-success" id="newAccountSuccess" role="status"></p>
+                </form>
               </div>
             </div>
 
             <div id="accountDetail" hidden>
               <a class="back-link" href="#customers" id="accountBack">← Back to list</a>
               <div id="accountDetailBody"></div>
-              <div id="paymentDossier"></div>
             </div>
+            <div id="paymentDossier"></div>
           </section>
 
           <!-- Operations views keep their IDs; only the active one is shown. -->
-          <section class="console-view" data-view="investigation" hidden>
-            <h3>Payment investigation</h3>
-            <p class="muted">Trace one payment by reference: state timeline, audit trail and notifications.</p>
-            <div class="search-row">
-              <input id="adminPaymentRef" placeholder="Payment reference, e.g. PAY-…" aria-label="Payment reference">
-              <button type="button" id="adminPaymentButton" class="primary">Trace payment</button>
-            </div>
-            <div id="adminPaymentResult"><p class="muted">Enter a reference above.</p></div>
-          </section>
-
-          <section class="console-view" data-view="notifications" hidden>
-            <h3>Notifications</h3>
-            <div class="search-row">
-              <select id="notificationStatusFilter" aria-label="Notification status filter">
-                <option value="">All statuses</option>
-                <option value="PENDING">Pending</option>
-                <option value="SENT">Sent</option>
-                <option value="FAILED">Failed</option>
-                <option value="UNDELIVERED">Undelivered</option>
-              </select>
-              <button type="button" id="loadNotifications" class="secondary">Load notifications</button>
-            </div>
-            <div id="notificationsList" class="list"><p class="muted">Not loaded.</p></div>
-          </section>
-
           <section class="console-view" data-view="reconciliation" hidden>
             <h3>Reconciliation</h3>
-            <div class="search-row">
-              <button type="button" id="loadBatches" class="secondary">Load batches</button>
-              <label class="summary-date">Daily summary for
-                <input id="summaryDate" type="date" aria-label="Daily summary date">
-              </label>
-              <button type="button" id="loadDailySummary" class="secondary">Load summary</button>
-            </div>
-            <div id="batchesList" class="list"><p class="muted">Not loaded.</p></div>
-            <div id="reconReport"></div>
-            <form id="settlementForm" class="panel">
-              <h4>Submit settlement (JSON entries)</h4>
-              <div class="grid two">
-                <label>Biller ID<input id="settlementBillerId"></label>
-                <label>Settlement date<input id="settlementDate" type="date"></label>
+            <p class="muted">A biller's settlement file says what it believes it paid. We compare it with our payments entry by entry and <strong>flag</strong> every difference — nothing is changed automatically. Settlement files arrive from the biller (API or CLI), not from this console: here you check each flag and close it with a note (support/admin); agents can read the same reports.</p>
+
+            <section class="detail-section" aria-labelledby="batchesHeading">
+              <div class="panel-head">
+                <h4 id="batchesHeading">1 · Settlement batches</h4>
+                <button type="button" id="loadBatches" class="secondary">Load batches</button>
               </div>
-              <label>Entries JSON<textarea id="settlementEntries" rows="4">[{"billerReference":"DEMO-REF-1","amountEGP":"350.00","paymentResult":"PAID"}]</textarea></label>
-              <button class="primary" type="submit">Submit &amp; compare</button>
-              <p class="form-error" id="settlementError" role="alert"></p>
+              <div id="batchesList" class="list"><p class="muted">Not loaded.</p></div>
+            </section>
+
+            <section class="detail-section" aria-labelledby="reportHeading">
+              <div class="panel-head">
+                <h4 id="reportHeading">2 · Report</h4>
+                <div class="row-actions" data-admin-only>
+                  <label class="summary-date">Daily summary for
+                    <input id="summaryDate" type="date" aria-label="Daily summary date">
+                  </label>
+                  <button type="button" id="loadDailySummary" class="secondary">Load summary</button>
+                </div>
+              </div>
+              <div id="reconReport"><div class="empty-state"><strong>No report open.</strong><span class="muted">Open a batch above to check and solve its differences.</span></div></div>
+            </section>
+          </section>
+
+          <section class="console-view" data-view="config" hidden>
+            <h3>Fees</h3>
+            <p class="muted">Live configuration: fee changes apply to new payments immediately (no redeploy). Payment limits are internal settings and are not edited here.</p>
+
+            <section class="detail-section" aria-labelledby="feeRulesHeading">
+              <div class="panel-head">
+                <h4 id="feeRulesHeading">Fee rules</h4>
+                <button type="button" id="loadFeeRules" class="secondary">Refresh</button>
+              </div>
+              <div id="feeRulesList"><p class="muted">Not loaded.</p></div>
+
+              <form id="feeRuleForm" class="panel" hidden>
+                <h4 id="feeRuleFormTitle">Add fee</h4>
+                <dl class="detail-facts form-context">
+                  <div><dt>Service</dt><dd id="feeRuleServiceName">Pick a service in the table above.</dd></div>
+                  <div><dt>Type</dt><dd id="feeRuleTypeLabel">—</dd></div>
+                </dl>
+                <div class="grid two">
+                  <label id="feeRuleFixedLabel">Fixed amount (EGP)<input id="feeRuleFixedAmount" inputmode="decimal" placeholder="2.50"></label>
+                  <label id="feeRulePercentageLabel" hidden>Percentage<input id="feeRulePercentageValue" inputmode="decimal" placeholder="1.5"></label>
+                  <label id="feeRuleMinimumLabel" hidden>Minimum fee (EGP)<input id="feeRuleMinimumFee" inputmode="decimal" placeholder="1.00"></label>
+                </div>
+                <div class="row-actions">
+                  <button class="primary" type="submit" id="feeRuleSubmit">Create fee rule</button>
+                  <button type="button" id="cancelFeeRuleForm" class="secondary">Cancel</button>
+                </div>
+                <p class="form-error" id="feeRuleCreateError" role="alert"></p>
+                <p class="form-success" id="feeRuleCreateSuccess" role="status"></p>
+              </form>
+            </section>
+
+          </section>
+
+          <section class="console-view" data-view="billers" hidden>
+            <h3>Billers</h3>
+            <p class="muted">The companies the pay page talks to. A new biller is a row here plus an adapter in the integrations layer.</p>
+            <div class="panel-head">
+              <h4>All billers</h4>
+              <button type="button" id="loadBillers" class="secondary">Refresh</button>
+            </div>
+            <div id="billersTable"><p class="muted">Not loaded.</p></div>
+
+            <form id="billerForm" class="panel">
+              <h4>Add a biller</h4>
+              <div class="grid two">
+                <label>Biller code<input id="billerCode" required placeholder="e.g. GASCO"></label>
+                <label>Name<input id="billerName" required placeholder="e.g. GasCo"></label>
+              </div>
+              <button class="primary" type="submit">Create biller</button>
+              <p class="form-error" id="billerError" role="alert"></p>
+              <p class="form-success" id="billerSuccess" role="status"></p>
+            </form>
+          </section>
+
+          <section class="console-view" data-view="services" hidden>
+            <h3>Services</h3>
+            <p class="muted">What a customer can pay under a biller. Each service needs its fee rule (created with the service).</p>
+            <div class="search-row">
+              <select id="catalogBillerId" aria-label="Biller"><option value="">Loading billers…</option></select>
+              <button type="button" id="loadCatalog" class="secondary">Load services</button>
+            </div>
+            <div id="catalogServices"><p class="muted">Pick a biller and load its services.</p></div>
+
+            <form id="serviceForm" class="panel">
+              <h4 id="serviceFormTitle">Add a service</h4>
+              <input type="hidden" id="serviceId">
+              <div class="grid two">
+                <label>Name<input id="serviceName" required></label>
+                <label>Category<select id="serviceCategory">
+                  <option value="ELECTRICITY">Electricity</option>
+                  <option value="WATER">Water</option>
+                  <option value="MOBILE_TOP_UP">Mobile top-up</option>
+                </select></label>
+              </div>
+              <label>Description<input id="serviceDescription"></label>
+              <div id="serviceFeeBlock" class="grid two">
+                <label id="serviceFeeFixedLabel">Fixed fee (EGP)<input id="serviceFeeFixed" inputmode="decimal" placeholder="2.50"></label>
+                <label id="serviceFeePercentageLabel" hidden>Percentage<input id="serviceFeePercentage" inputmode="decimal" placeholder="1.5"></label>
+                <label id="serviceFeeMinimumLabel" hidden>Minimum fee (EGP)<input id="serviceFeeMinimum" inputmode="decimal" placeholder="1.00"></label>
+              </div>
+              <p class="muted" id="serviceFeeHint">Electricity and water take a fixed fee; mobile top-up takes a percentage (with an optional minimum). The customer's meter/phone input field is created automatically.</p>
+              <div class="row-actions">
+                <button class="primary" type="submit">Save service</button>
+                <button type="button" id="resetServiceForm" class="secondary">New service</button>
+              </div>
+              <p class="form-error" id="serviceError" role="alert"></p>
+              <p class="form-success" id="serviceSuccess" role="status"></p>
             </form>
           </section>
 

@@ -43,14 +43,12 @@
           <label>Full name<input id="registerName" required autocomplete="name"></label>
           <label>Phone number<input id="registerPhone" required autocomplete="username" placeholder="0100…"></label>
           <label>Password<input id="registerPassword" type="password" required minlength="8" autocomplete="new-password"></label>
-          <label>Role
-            <select id="registerRole">
+          <label>Account type
+            <select id="registerRole" disabled>
               <option value="CUSTOMER" selected>Customer</option>
-              <option value="AGENT">Agent</option>
-              <option value="SUPPORT_EMPLOYEE">Support</option>
-              <option value="ADMIN">Admin</option>
             </select>
           </label>
+          <p class="muted" style="margin:-6px 0 12px;font-size:0.85rem">Agent and staff accounts are created by PayLink support or an administrator.</p>
           <button class="primary btn-block" type="submit">Create account</button>
           <p class="form-error" id="registerError" role="alert"></p>
         </form>

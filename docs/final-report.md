@@ -27,7 +27,7 @@ frontend served by the same app.
   notification retries and the daily-summary report. **FR-27** (refund of a
   completed payment) and the **NetCo** batch biller are excluded by Phase-1
   decisions and were not re-added.
-- **41 API operations** are documented in `docs/openapi.yaml`; a route-to-spec
+- **46 API operations** (41 paths) are documented in `docs/openapi.yaml`; a route-to-spec
   parity check confirms every documented operation is implemented and nothing
   implemented is undocumented.
 - Three billers are integrated against mock servers we also built, each with
@@ -117,10 +117,19 @@ to the customer.
 Notifications: SMS and push on completed/failed/unknown payments, one stable
 idempotency key per notification across retries, attempt history, and admin
 visibility. Reconciliation: settlement files are ingested, compared to
-PayLink payments, and discrepancies persisted as open rows for support:
+PayLink payments, and discrepancies persisted as open rows:
 amount mismatch, payment not found, missing settlement entry, duplicate
 settlement entry, and `PAID_AT_BILLER_MARKED_FAILED` (the biller says paid but
 PayLink has it FAILED) which is **flagged, never auto-fixed** (hard case #7).
+
+Who may do what lives in one access matrix (`reconciliation/access.js`):
+agents can read the reports; support and admin also submit settlements and
+close each flag with `RESOLVED`/`IGNORED` (or reopen it), which records who,
+when and why plus an audit row (`PATCH /reconciliation/discrepancies/{id}`).
+Totals are computed on the **Africa/Cairo business day**, the same boundary
+as the fraud daily limit, and each biller's net fee income (fees minus agent
+commissions) is reported. The demo seed creates one clean and one problematic
+settlement batch so the console can be exercised immediately.
 
 ## 9. Security
 
@@ -128,8 +137,11 @@ scrypt password hashing (salt, constant-time compare), HMAC-signed bearer
 tokens with expiry, role guards on every route, constant-time shared-secret
 check for callbacks, HMAC signing toward ElectroCo, parameterised SQL only,
 secrets from the environment, and no password hash ever leaving the accounts
-module. Known limits: no token revocation before expiry and no login rate
-limiting (both listed in the quality analysis).
+module. A blocked account is refused at login (`ACCOUNT_BLOCKED`, with a
+support dialog) and on every authenticated request, so deactivating an agent
+or support employee takes effect immediately instead of at token expiry.
+Known limits: no token revocation before expiry and no login rate limiting
+(both listed in the quality analysis).
 
 ## 10. Frontend
 
@@ -143,7 +155,7 @@ with a section per account type, day-grouped tables and a full account panel
 
 ## 11. Testing and the eight hard cases
 
-`npm test` runs ~579 tests serially (`node:test`, `supertest`), against the real
+`npm test` runs 589 tests serially (`node:test`, `supertest`), against the real
 schema in a dedicated test database; domain statement coverage is ~96%
 (`npx c8`). All eight brief hard cases are automated:
 

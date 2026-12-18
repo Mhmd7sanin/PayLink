@@ -25,9 +25,6 @@ const SUN =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
 const BELL =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 20a2 2 0 0 1-3.4 0"/></svg>';
-const GEAR =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55h.01a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/></svg>';
-
 function initialsOf(fullName) {
     return String(fullName || "P")
         .split(/\s+/)
@@ -64,10 +61,7 @@ function navItemsForRole(role) {
                 item("history", "/history.html", "Payment History")
             ];
         case "SUPPORT_EMPLOYEE":
-            return [
-                item("history", "/history.html", "Payment Investigations"),
-                item("admin", "/admin.html", "Admin Console", consoleSections)
-            ];
+            return [item("admin", "/admin.html", "Admin Console", consoleSections)];
         case "ADMIN":
             return [item("admin", "/admin.html", "Admin Console", consoleSections)];
         default:
@@ -133,7 +127,6 @@ export function renderHeader(activePage) {
           <a class="icon-button" href="${showAdmin ? "/admin.html" : "/history.html"}" aria-label="Activity and notifications" title="Activity">
             ${BELL}<span class="notification-dot" aria-hidden="true"></span>
           </a>
-          ${showAdmin ? `<a class="icon-button" href="/admin.html" aria-label="System settings" title="System">${GEAR}</a>` : ""}
         </div>
         <div class="account-chip sidebar-account">
           <span class="avatar" aria-hidden="true">${escapeHtml(initialsOf(account.fullName))}</span>

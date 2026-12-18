@@ -35,9 +35,30 @@
       <p class="form-error" id="historyError" role="alert"></p>
       <h3>Your payments</h3>
       <div id="myPaymentsList" class="list"><p class="muted">Loading your payments…</p></div>
-      <div id="paymentTimeline"><p class="muted">Pick “View timeline” above, or enter a reference to see its timeline.</p></div>
+      <p class="muted">Pick “View timeline” on a payment, or enter a reference above: the full details open in a dialog.</p>
+    </section>
+
+    <section class="card" id="settlementPanel" hidden>
+      <div class="section-head">
+        <div>
+          <h2>Settlement checks</h2>
+          <p class="muted">Read-only: how the billers' settlement files compare with PayLink payments. Support and admin close any difference; you can follow their status here.</p>
+        </div>
+        <button type="button" id="loadSettlementBatches" class="secondary">Load settlement batches</button>
+      </div>
+      <div id="settlementBatches" class="list"><p class="muted">Not loaded.</p></div>
+      <div id="settlementReport"></div>
     </section>
   </main>
+
+  <dialog id="paymentDialog" class="app-dialog payment-dialog" aria-labelledby="paymentDialogTitle">
+    <div class="dialog-head">
+      <h2 id="paymentDialogTitle">Payment details</h2>
+      <button type="button" class="secondary" id="closePaymentDialog">Close</button>
+    </div>
+    <div id="paymentTimeline" class="dialog-body"><p class="muted">Loading…</p></div>
+  </dialog>
+
   <script type="module" src="/assets/js/pages/history.js"></script>
 </body>
 </html>

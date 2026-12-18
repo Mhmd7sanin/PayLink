@@ -33,8 +33,11 @@ is the proof expected in the PR.
    modes, plus a Compose service with a `/health` check (integration tests
    and the demo need it).
 6. **Catalog data**: the biller row (code), service, input fields and a fee
-   rule - via a migration/seed or the admin API. No code knows the biller's
-   name; it comes from these rows.
+   rule - via a migration/seed or the admin API (`POST /billers`,
+   `POST /services`, `POST /admin/fee-rules`). No code knows the biller's
+   name; it comes from these rows. Without a deployed adapter the inquiry
+   fails with `502 BILLER_NOT_CONFIGURED`; without a fee rule it fails with
+   `FEE_RULE_NOT_FOUND` - both are configuration, not code, gaps.
 7. **Tests, in this order** (TDD evidence): unit mapping tests with a stubbed
    `fetchImpl`, then integration tests against the real mock (success,
    refusal, delay/timeout, duplicate reference), then the #8 proof - a full

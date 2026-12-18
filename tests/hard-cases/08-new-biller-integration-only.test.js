@@ -214,4 +214,7 @@ test("Hard Case #8: a new biller created only via Catalog + fee config pays end 
     const balance = await request(app).get("/wallets/me/balance").set(auth(customer)).expect(200);
     assert.equal(balance.body.availableEGP, "797.50");
     assert.equal(balance.body.heldEGP, "0.00");
+
+    // Catalog rows persist between runs: remove what this test created.
+    await testPool.query("DELETE FROM biller WHERE biller_id = $1", [biller.body.billerId]);
 });

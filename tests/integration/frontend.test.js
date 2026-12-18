@@ -49,7 +49,9 @@ test("every app page is served with the shared header placeholder and its own sc
         ["/wallet.html", "availableBalance", "transactionsList", "verifyButton", "wallet.js"],
         ["/pay.html", "quotePanel", "paymentResult", "pay.js"],
         ["/history.html", "paymentTimeline", "history.js"],
-        ["/admin.html", "systemStatus", "notificationsList", "batchesList", "admin.js"]
+        // Notifications/investigation left the console: they live in the
+        // customer panel and the payment dossier now.
+        ["/admin.html", "systemStatus", "batchesList", "admin.js"]
     ];
 
     for (const [path, ...ids] of pages) {
@@ -82,7 +84,8 @@ test("shared header component renders logo, nav and auth actions", async () => {
     assert.match(header.text, /PAGE_ROLES/);
     assert.match(header.text, /Agent Wallet/);
     assert.match(header.text, /Pay for Customer/);
-    assert.match(header.text, /Payment Investigations/);
+    // Investigations now start from the Admin Console's customer panel.
+    assert.match(header.text, /Admin Console/);
     assert.match(header.text, /class="avatar"/);
     assert.match(header.text, /notification-dot/);
 });

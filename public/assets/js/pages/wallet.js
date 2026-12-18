@@ -70,15 +70,34 @@ async function handleAgentTopUp(event) {
     }
 }
 
-// Upgrades a BASIC customer to VERIFIED via the accounts API.
+// Renders the verification panel for the current level: the button offers
+// the other direction (BASIC <-> VERIFIED), never a dead end.
+function renderVerificationPanel() {
+    const isVerified = getAccount()?.verificationLevel === "VERIFIED";
+    $("verifyPanel").hidden = false;
+    $("verifyTitle").textContent = isVerified ? "Verification: VERIFIED" : "Verification: BASIC";
+    $("verifyText").textContent = isVerified
+        ? "Your daily limit is 30,000 EGP. Switching back to BASIC lowers it to 5,000 EGP."
+        : "Your account is BASIC (5,000 EGP/day). Verify it to raise the daily limit to 30,000 EGP.";
+    $("verifyButton").textContent = isVerified ? "Switch to BASIC" : "Upgrade to VERIFIED";
+}
+
+// Switches the signed-in customer between BASIC and VERIFIED.
 async function handleVerify() {
     $("verifyError").textContent = "";
     $("verifySuccess").textContent = "";
+    const target = getAccount()?.verificationLevel === "VERIFIED" ? "BASIC" : "VERIFIED";
     try {
-        const updated = await apiRequest("/accounts/me/verify", { method: "POST", body: {} });
+        const updated = await apiRequest("/accounts/me/verification-level", {
+            method: "POST",
+            body: { level: target }
+        });
         setSession({ token: getToken(), account: updated });
-        $("verifyPanel").hidden = true;
-        $("verifySuccess").textContent = "Account verified — daily limit is now 30,000 EGP.";
+        $("verifySuccess").textContent =
+            target === "VERIFIED"
+                ? "Account verified — daily limit is now 30,000 EGP."
+                : "Account switched back to BASIC — daily limit is now 5,000 EGP.";
+        renderVerificationPanel();
         await loadWallet();
     } catch (error) {
         $("verifyError").textContent = error.message;
@@ -99,8 +118,8 @@ if (initHeader("wallet")) {
         walletForms.classList.remove("two"); // one visible form: full width, no empty column
     }
 
-    if (role === "CUSTOMER" && getAccount()?.verificationLevel === "BASIC") {
-        $("verifyPanel").hidden = false;
+    if (role === "CUSTOMER") {
+        renderVerificationPanel();
         $("verifyButton").addEventListener("click", handleVerify);
     }
 

@@ -81,7 +81,7 @@ button.secondary:disabled { opacity: 0.5; cursor: wait; transform: none; }
 
 .balance-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 20px 0 4px; }
 .balance-card {
-  padding: 18px 20px; display: grid; gap: 2px; align-content: start;
+  padding: 20px 22px; display: grid; gap: 2px; align-content: start;
   background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-lg);
 }
 .balance-card span { color: var(--ink-2); font-weight: 600; font-size: 0.9rem; }
@@ -92,7 +92,7 @@ button.secondary:disabled { opacity: 0.5; cursor: wait; transform: none; }
 
 .list { display: grid; margin-top: 12px; }
 .list-row {
-  border-bottom: 1px solid var(--line); border-radius: 0; padding: 14px 6px;
+  border-bottom: 1px solid var(--line); border-radius: 0; padding: 16px 8px;
   display: flex; justify-content: space-between; gap: 14px; align-items: center; flex-wrap: wrap;
   transition: background-color 0.125s var(--ease);
 }
@@ -122,8 +122,8 @@ button.secondary:disabled { opacity: 0.5; cursor: wait; transform: none; }
 .status-chip.warn { background: var(--warning-bg); color: var(--warning); border-color: transparent; }
 
 .quote {
-  margin-top: 24px; border: 1px solid var(--line); border-radius: var(--r-lg);
-  padding: 20px 22px; background: var(--surface-2);
+  margin-top: 28px; border: 1px solid var(--line); border-radius: var(--r-lg);
+  padding: 24px 26px; background: var(--surface-2);
 }
 .quote h3 { margin-top: 0; }
 .quote dl { display: grid; gap: 8px; margin: 10px 0 16px; }
@@ -142,7 +142,7 @@ button.secondary:disabled { opacity: 0.5; cursor: wait; transform: none; }
 .result.failure { border-left-color: var(--danger); background: var(--danger-bg); }
 .result.pending { border-left-color: var(--warning); background: var(--warning-bg); }
 
-.search-row { display: flex; gap: 10px; margin: 14px 0; flex-wrap: wrap; align-items: flex-end; }
+.search-row { display: flex; gap: 12px; margin: 18px 0; flex-wrap: wrap; align-items: flex-end; }
 .search-row input, .search-row select { flex: 1; min-width: 200px; width: auto; }
 
 .timeline { margin-top: 18px; display: grid; }

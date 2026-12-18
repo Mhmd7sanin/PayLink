@@ -1,15 +1,25 @@
 import { apiRequest } from "../api.js";
-import { $, escapeHtml, setError, statusChip, formatDateTime, loadPaymentTrace } from "../ui.js";
+import { $, escapeHtml, setError, statusChip, formatDateTime, loadPaymentTrace, openDialog, closeDialog } from "../ui.js";
 import { initHeader } from "../header.js";
+import { getAccount } from "../session.js";
+import { renderBatches, renderReconciliationReport } from "../reconciliation-view.js";
 
-// Shows the step-by-step timeline for one payment reference.
+// Opens one payment's step-by-step timeline in a dialog (it replaces the
+// page for a moment, keeps the list behind it, and closes with Esc, the
+// Close button or a click on the backdrop).
 async function showTrace(reference) {
     $("paymentReferenceInput").value = reference;
+    setError($("historyError"), "");
+    const dialog = $("paymentDialog");
+    const body = $("paymentTimeline");
+    body.innerHTML = `<p class="muted">Loading ${escapeHtml(reference)}…</p>`;
+    openDialog(dialog);
+
     try {
-        await loadPaymentTrace(apiRequest, reference, $("paymentTimeline"));
+        await loadPaymentTrace(apiRequest, reference, body);
     } catch (error) {
         setError($("historyError"), error.message);
-        $("paymentTimeline").innerHTML = "";
+        body.innerHTML = `<p class="form-error">${escapeHtml(error.message)}</p>`;
     }
 }
 
@@ -41,9 +51,43 @@ async function handleSearch(event) {
     if (reference) await showTrace(reference);
 }
 
+// Read-only settlement view (agent): the same reports support works on,
+// without the close/reopen controls.
+async function loadSettlementBatches() {
+    const box = $("settlementBatches");
+    box.innerHTML = `<p class="muted">Loading settlement batches…</p>`;
+    try {
+        renderBatches(box, await apiRequest("/admin/reconciliation/batches"), {
+            onOpen: async (reportId) => {
+                const host = $("settlementReport");
+                host.innerHTML = `<p class="muted">Loading report…</p>`;
+                try {
+                    renderReconciliationReport(host, await apiRequest(`/reconciliation/reports/${encodeURIComponent(reportId)}`));
+                    host.scrollIntoView({ behavior: "smooth", block: "start" });
+                } catch (error) {
+                    host.innerHTML = `<p class="form-error">${escapeHtml(error.message)}</p>`;
+                }
+            }
+        });
+    } catch (error) {
+        box.innerHTML = `<p class="form-error">${escapeHtml(error.message)}</p>`;
+    }
+}
+
 if (initHeader("history")) {
     $("paymentSearchForm").addEventListener("submit", handleSearch);
+    $("closePaymentDialog").addEventListener("click", () => closeDialog($("paymentDialog")));
+    $("paymentDialog").addEventListener("click", (event) => {
+        // Clicks on the backdrop land on the dialog element itself.
+        if (event.target === event.currentTarget) closeDialog(event.currentTarget);
+    });
     loadMyPayments();
+
+    // Agents can follow settlement checks; support/admin have the console.
+    if (getAccount()?.role === "AGENT") {
+        $("settlementPanel").hidden = false;
+        $("loadSettlementBatches").addEventListener("click", loadSettlementBatches);
+    }
 
     // Arriving from the global header search: ?reference=PAY-...
     const reference = new URLSearchParams(window.location.search).get("reference");

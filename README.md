@@ -56,12 +56,13 @@ Stop with `docker compose down`. Add `-v` **only** when you deliberately want to
 | `01000000002` | `DemoPass123!` | Omar Khalil | CUSTOMER — **VERIFIED** | Higher daily limit (30,000 EGP); wallet starts empty — top up first |
 | `01000000003` | `DemoPass123!` | Mina Agent | AGENT | Agent-assisted payments + commission (40% of fee, already has 1.00 EGP commission) |
 | `01000000004` | `DemoPass123!` | Mona Support | SUPPORT_EMPLOYEE | Payment history/timeline, audit trail, reconciliation screens |
-| `01000000005` | `DemoPass123!` | Adam Admin | ADMIN | Admin console: billers/services, fee rules, payment limits, promotions, system status |
+| `01000000005` | `DemoPass123!` | Adam Admin | ADMIN | Admin console: accounts, fees, billers/services, reconciliation, system status |
 
 Notes:
 
 - Log in on the **Login page** with the phone number + password above (there is no username).
-- The seed is **idempotent**: restarting the app or running `npm run db:seed` never duplicates or deletes accounts — it only adds demo accounts that are missing.
+- The seed is **idempotent**: restarting the app or running `npm run db:seed` never duplicates or deletes accounts or settlement batches — it only adds what is missing.
+- The seed also creates **two settlement batches** for Reconciliation (both dated 2026-12-18): one clean file and one with two real problems to solve (an amount mismatch and an unknown reference).
 - Accounts you register yourself are stored in PostgreSQL and survive restarts. They disappear only if the database volume is wiped (`docker compose down -v`) — after that, just re-register or re-seed.
 - Biller mock modes are environment-driven (`ELECTROCO_MOCK_MODE`, `AQUACO_MOCK_MODE`, `TOPUPNET_MOCK_MODE`), so you can demo refusals, delays and duplicate callbacks without code changes.
 
@@ -69,11 +70,11 @@ Notes:
 
 Plain HTML/CSS/JavaScript served by the backend (no build step, no React):
 
-- **Home / Login / Register** — register a CUSTOMER (starts BASIC), log in by phone.
-- **Wallet** — balance (available vs held), transactions, top up, verify (upgrade BASIC → VERIFIED).
-- **Pay** — tap a biller card (ElectroCo / AquaCo / TopUpNet), then a demo meter/phone chip to fill the inquiry form in one click; see bill amount + fee + total, then pay from wallet.
-- **History** — your payments with their state timeline.
-- **Admin Console** (ADMIN / SUPPORT_EMPLOYEE) — customers → view payments → open dossier (full timeline, audit trail, notifications); plus catalog, fee-rule, limit-policy and system-status screens.
+- **Home / Login / Register** — register a CUSTOMER (starts BASIC; agents and staff accounts are created by support/admin), log in by phone. A **blocked** account sees a dialog telling it to contact customer support (all roles).
+- **Wallet** — balance (available vs held), transactions, top up, and a verification toggle (BASIC ↔ VERIFIED, each with its daily limit).
+- **Pay** — lists only services that are **fully configured** (deployed biller adapter + active fee rule); tap a card, then a demo meter/phone chip to fill the inquiry form, see bill + fee + total, and pay. Agents first resolve the customer by **phone number** (not a UUID) and see the customer's details before paying.
+- **History** — your payments; tracing one opens the full details + state timeline in a **dialog**. Agents also get a read-only settlement-checks panel.
+- **Admin Console** (ADMIN / SUPPORT_EMPLOYEE) — one section per account type (Customers, Agents, Support, Admins) with a table and a full account panel: profile, payments, ledger (agents), payment dossier by reference, block/unblock, and verification level. Plus **Fees** (per-service fee editor), **Billers**/**Services** (separate panels, enable/disable billers), **Reconciliation** (batches → report → resolve each flag with a note) and **System status**.
 
 Role-based navigation: customers see Home/Wallet/Pay/History, agents additionally pay on behalf of a customer, support/admin get the console screens.
 
@@ -100,18 +101,18 @@ Mock failure modes (set in `.env`, then restart that service):
 
 ## API overview
 
-Base URL: `http://localhost:3000` · Auth: `Authorization: Bearer <accessToken>` from `POST /auth/login` · Full contract: [docs/openapi.yaml](docs/openapi.yaml) (34 paths, also at `/api-docs`). Errors use one shape: `{ "error": { "code": "...", "message": "..." } }`.
+Base URL: `http://localhost:3000` · Auth: `Authorization: Bearer <accessToken>` from `POST /auth/login` · Full contract: [docs/openapi.yaml](docs/openapi.yaml) (41 paths / 46 operations, also at `/api-docs`). Errors use one shape: `{ "error": { "code": "...", "message": "..." } }`.
 
 | Area | Endpoints |
 |---|---|
-| Auth & accounts | `POST /auth/register`, `POST /auth/login`, `GET /accounts/me`, `POST /accounts/me/verify`, `POST /accounts/{id}/block`, `POST /accounts/{id}/unblock` |
+| Auth & accounts | `POST /auth/register`, `POST /auth/login`, `GET /accounts/me`, `POST /accounts/me/verify`, `POST /accounts/me/verification-level` (customer toggles BASIC ↔ VERIFIED), `POST /accounts/{id}/block`, `POST /accounts/{id}/unblock`, `GET /customers/by-phone/{phone}` (agent), `POST /admin/customers/{id}/verification-level` (support/admin), `POST /admin/accounts` (staff onboarding) |
 | Wallet | `GET /wallets/me/balance`, `GET /wallets/me/transactions`, `POST /wallets/me/topups`, `POST /wallets/{customerAccountId}/topups` (agent cash top-up) |
 | Catalog | `GET/POST /billers`, `PATCH /billers/{id}`, `POST /billers/{id}/disable`, `GET /billers/{id}/services`, `POST/GET/PATCH /services[/{id}]` |
-| Inquiries & payments | `POST /inquiries`, `POST /payments` (requires `Idempotency-Key` header), `GET /payments` (my payments), `GET /payments/{paymentReference}`, `GET /payments/{paymentReference}/history` |
+| Inquiries & payments | `GET /payable-services` (adapter + fee rule ready), `POST /inquiries`, `POST /payments` (requires `Idempotency-Key` header), `GET /payments` (my payments), `GET /payments/{paymentReference}`, `GET /payments/{paymentReference}/history` |
 | Biller callback | `POST /callbacks/top-up-net` (header `X-TopUpNet-Secret`) |
-| Fees & limits (admin) | `GET/PATCH /admin/fee-rules`, `GET/PATCH /admin/payment-limits`, `GET/PATCH/POST /admin/promotions`, `GET /admin/reports/daily-summary` |
+| Fees & limits (admin) | `GET/POST/PATCH /admin/fee-rules`, `GET/PUT /admin/payment-limits`, `POST /admin/promotions`, `GET /admin/reports/daily-summary` (with net fee income) |
 | Admin reads | `GET /admin/customers` (role filter), `GET /admin/customers/{accountId}/profile`, `GET /admin/customers/{accountId}/payments`, `GET /admin/wallets/{accountId}/transactions`, `GET /admin/payments/{paymentReference}/audit`, `GET /admin/notifications`, `GET /admin/reconciliation/batches`, `GET /admin/system/status` |
-| Reconciliation | `POST /reconciliation/settlements`, `GET /reconciliation/reports/{reportId}` |
+| Reconciliation | `POST /reconciliation/settlements`, `GET /reconciliation/reports/{reportId}`, `PATCH /reconciliation/discrepancies/{discrepancyId}` (close/reopen with a note) |
 
 ## How a payment works
 
@@ -231,9 +232,14 @@ PayLink/
 
 ## Documentation
 
+- Final report: [docs/final-report.md](docs/final-report.md) · [docs/final-report.pdf](docs/final-report.pdf)
 - API contract: [docs/openapi.yaml](docs/openapi.yaml) / http://localhost:3000/api-docs
 - Architecture & module contracts: [docs/architecture/contracts.md](docs/architecture/contracts.md)
 - Decision records: [docs/adr/](docs/adr/)
+- Design patterns (with before/after + AI critique): [docs/patterns.md](docs/patterns.md)
+- Quality analysis: [docs/quality-analysis.md](docs/quality-analysis.md)
+- Deployment comparison: [docs/deployment-comparison.md](docs/deployment-comparison.md)
+- TDD evidence: [docs/tdd-evidence.md](docs/tdd-evidence.md) · ElectroCo v2 change evidence: [docs/electroco-v2-diff.md](docs/electroco-v2-diff.md)
 - Design diagrams (Mermaid): [docs/design/](docs/design/)
 - Phase 1 requirements pack (historical): [docs/requirments/](docs/requirments/)
 - AI prompt log: [docs/prompt-log.md](docs/prompt-log.md)
