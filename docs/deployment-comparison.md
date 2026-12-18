@@ -15,6 +15,8 @@ compares the realistic options and why the repo ships what it ships.
 | Secrets | `.env` (git-ignored) or env injection | Secrets/SealedSecrets | Dashboard secrets | systemd EnvironmentFile |
 | Stateful data | Named volumes on one host | PersistentVolumes | Managed DB add-on | Local Postgres |
 | Learning value for the project | Shows the whole topology explicitly | Real but heavy for a course demo | Hides the topology | Least reproducible |
+| **Main risk** | Single host: a disk/host failure or an exhausted machine takes the whole stack down; secrets live in `.env`; scaling is manual | Operational complexity: wrong resource limits, ingress or probes cause outages; needs a real cluster owner | Vendor lock-in and rising cost; limited network control; provider outages are outside your hands | Everything is manual and drifts: OS updates, TLS, backups, monitoring, restarts |
+| **Mitigating it** | Backups of the Postgres volume, pinned images, CI deploy/health/rollback gate, env-injected secrets | Managed control plane + probes/limits reviewed, GitOps, managed DB/broker with backups | Start small, keep the app provider-neutral (pure env config), revisit when cost grows | systemd units with restart limits, unattended upgrades, external backups |
 
 ## Decision
 
@@ -36,7 +38,12 @@ is only reasonable when Compose is unavailable.
 
 ## What is proven in CI (`.github/workflows/ci.yml`)
 
-1. Lint → tests with coverage (Postgres + RabbitMQ services) → Docker build.
-2. On `main`: deploy the Compose stack → health-check `GET /health` (60 × 5 s)
-   → on failure, rollback by tearing the stack down and printing the app logs
-   → on success, tear down.
+1. Lint → tests with coverage (Postgres + RabbitMQ services) → the domain
+   coverage gate (> 70%, read from the same run's lcov) → Docker build.
+2. On `main`: deploy the full Compose stack (app + both workers) →
+   health-check `GET /health` (60 × 5 s) → check both worker containers are
+   running → on any failure, rollback (tear the stack down, print the logs,
+   fail the run) → on success, tear down.
+
+The rollback step is a real `if: failure()` path in the workflow; a green run
+never executes it, so it is exercised only when a deployment actually fails.

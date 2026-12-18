@@ -4,6 +4,16 @@ Each note follows the same shape: **intent**, **before** (the naive shape the co
 started from), **after** (what the codebase does now, with its location), and
 **AI critique** (what an assistant first proposed and why we changed it).
 
+## At a glance
+
+| # | Pattern | Folder(s) | The seam it protects |
+|---|---|---|---|
+| 1 | Adapter + Factory | `src/modules/integrations/` (+ `mocks/`) | a new biller touches only the edge (hard case #8) |
+| 2 | Repository | `src/modules/*/**/*.repository.js` (e.g. `accounts/users`, `accounts/wallets`, `payments/payments.repository.js`, `reconciliation/reconciliation.repository.js`) | SQL stays owned by one module; services stay testable |
+| 3 | Facade | `src/modules/*/index.js` (e.g. `payments/index.js`, `payments/payments.service.js`) | other modules see a small, stable surface |
+| 4 | Command | `src/modules/payments/lifecycle/results.js` (`retryUnknownPayments`), `payments/retry/retry-scheduler.js`, `payments/publisher.js` | retries are durable, state-driven and restart-safe |
+| 5 | Observer (event-driven) | `payments/publisher.js` → RabbitMQ → `services/notifications-worker/`, `services/reconciliation-worker/` | receipts and reports never block or fail money |
+
 ---
 
 ## 1. Adapter + Factory (biller integrations)

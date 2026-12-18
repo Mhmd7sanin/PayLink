@@ -77,6 +77,13 @@ jobs:
       - name: Run tests with coverage
         run: npx c8 --reporter=text --reporter=lcov npm test
 
+      # The brief requires > 70% domain coverage: read the lcov the run above
+      # produced (no second test pass) and fail the job below the bar.
+      - name: Enforce domain coverage
+        run: node scripts/check-domain-coverage.js
+        env:
+          COVERAGE_MIN_DOMAIN: "70"
+
       - name: Upload coverage report
         if: always()
         uses: actions/upload-artifact@v4
@@ -112,8 +119,8 @@ jobs:
       - name: Prepare environment file
         run: cp .env.example .env
 
-      - name: Deploy the stack
-        run: docker compose up -d --build app
+      - name: Deploy the full stack
+        run: docker compose up -d --build app notifications-worker reconciliation-worker
 
       - name: Wait for the deployed app to become healthy
         id: health
@@ -129,6 +136,18 @@ jobs:
           docker compose ps || true
           docker compose logs app || true
           exit 1
+
+      - name: Verify the workers are running
+        run: |
+          for svc in notifications-worker reconciliation-worker; do
+            state=$(docker inspect -f '{{.State.Running}}' "paylink-$svc" 2>/dev/null || echo false)
+            if [ "$state" != "true" ]; then
+              echo "$svc is not running" >&2
+              docker compose logs "$svc" || true
+              exit 1
+            fi
+            echo "$svc: running"
+          done
 
       - name: Rollback the failed deployment
         if: failure()

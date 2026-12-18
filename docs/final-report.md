@@ -168,10 +168,12 @@ notifications).
 ## 13. CI/CD and deployment
 
 GitHub Actions: lint → tests with coverage (Postgres and RabbitMQ services) →
-Docker build; on `main` it also deploys the Compose stack, health-checks
-`/health`, and rolls back (tears down, prints logs, fails) if the deployment
-never becomes healthy. Docker Compose is the chosen deployment; the comparison
-with Kubernetes, PaaS and a bare VM is in `docs/deployment-comparison.md`.
+domain-coverage gate (> 70%) → Docker build; on `main` it also deploys the
+full Compose stack (app and both workers), health-checks `/health`, verifies
+the workers run, and rolls back (tears down, prints logs, fails) on any
+failure. Docker Compose is the chosen deployment; the comparison with
+Kubernetes, PaaS and a bare VM (with their risks) is in
+`docs/deployment-comparison.md`.
 
 ## 14. Quality
 
