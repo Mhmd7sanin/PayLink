@@ -384,6 +384,15 @@ test("GET /admin/reports/daily-summary aggregates fees/commissions/failures per 
         [completed, agent.account.accountId]
     );
 
+    // 22:30 UTC on the 10th is 00:30 on the 11th in Africa/Cairo: the
+    // business day (not the UTC day) decides which summary owns it.
+    await insertPayment({
+        paymentReference: "PAY-20261210-100011",
+        billerReference: "EC-000011",
+        createdAt: "2026-12-10T22:30:00Z",
+        customer
+    });
+
     const summary = await request(app)
         .get(`/admin/reports/daily-summary?date=${SETTLEMENT_DATE}`)
         .set(authHeader(admin))
@@ -395,7 +404,21 @@ test("GET /admin/reports/daily-summary aggregates fees/commissions/failures per 
     assert.equal(electroco.paymentCount, 2);
     assert.equal(electroco.totalFeesEGP, "2.50");
     assert.equal(electroco.totalCommissionsEGP, "5.00");
+    // Net fee income = fees - agent commissions (exact decimal, may be negative).
+    assert.equal(electroco.netFeeIncomeEGP, "-2.50");
     assert.equal(electroco.failureCount, 1);
+    assert.equal(summary.body.totals.totalFeesEGP, "2.50");
+    assert.equal(summary.body.totals.totalCommissionsEGP, "5.00");
+    assert.equal(summary.body.totals.netFeeIncomeEGP, "-2.50");
+    assert.equal(summary.body.totals.paymentCount, electroco.paymentCount);
+
+    // The Cairo day: the 11th owns the 00:30-local payment (plus the one
+    // created at 10:00Z on the 11th); the 10th's count is unchanged.
+    const eleventh = await request(app)
+        .get("/admin/reports/daily-summary?date=2026-12-11")
+        .set(authHeader(admin))
+        .expect(200);
+    assert.equal(eleventh.body.billers.find((b) => b.billerCode === "ELECTROCO").paymentCount, 2);
 
     await request(app)
         .get(`/admin/reports/daily-summary?date=${SETTLEMENT_DATE}`)

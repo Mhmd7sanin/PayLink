@@ -1,4 +1,4 @@
-const { formatEGP } = require("../../domain/money");
+const { formatEGP, sumEGP, subtractEGP } = require("../../domain/money");
 
 // Formats a DATE-like value (text 'YYYY-MM-DD' from SQL casts, or a Date).
 function formatDate(value) {
@@ -63,18 +63,37 @@ function toBatchSummaryDto(row) {
     };
 }
 
-// Maps daily-summary aggregate rows to the API object.
+// Maps daily-summary aggregate rows to the API object. netFeeIncomeEGP is
+// what PayLink keeps from the fee: collected fees minus agent commissions
+// (exact decimal subtraction, never floats).
 function toDailySummaryDto(date, rows) {
-    return {
-        reportDate: date,
-        billers: rows.map((row) => ({
+    const billers = rows.map((row) => {
+        const totalFeesEGP = formatEGP(row.total_fees);
+        const totalCommissionsEGP = formatEGP(row.total_commissions);
+        return {
             billerId: row.biller_id,
             billerCode: row.biller_code,
             paymentCount: Number(row.payment_count),
-            totalFeesEGP: formatEGP(row.total_fees),
-            totalCommissionsEGP: formatEGP(row.total_commissions),
+            totalFeesEGP,
+            totalCommissionsEGP,
+            netFeeIncomeEGP: formatEGP(subtractEGP(totalFeesEGP, totalCommissionsEGP)),
             failureCount: Number(row.failure_count)
-        }))
+        };
+    });
+
+    const totalFees = sumEGP(billers.map((biller) => biller.totalFeesEGP));
+    const totalCommissions = sumEGP(billers.map((biller) => biller.totalCommissionsEGP));
+
+    return {
+        reportDate: date,
+        billers,
+        totals: {
+            paymentCount: billers.reduce((count, biller) => count + biller.paymentCount, 0),
+            totalFeesEGP: formatEGP(totalFees),
+            totalCommissionsEGP: formatEGP(totalCommissions),
+            netFeeIncomeEGP: formatEGP(totalFees.minus(totalCommissions)),
+            failureCount: billers.reduce((count, biller) => count + biller.failureCount, 0)
+        }
     };
 }
 

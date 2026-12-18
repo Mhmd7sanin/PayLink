@@ -438,12 +438,43 @@ async function loadBatches() {
     }
 }
 
+// Signed money cell: net fee income can be negative on a heavy-commission day.
+function moneyCell(value) {
+    const amount = Number(value);
+    const cls = amount < 0 ? "amount-neg" : "amount-pos";
+    return `<td class="cell-num ${cls}">${escapeHtml(value)} EGP</td>`;
+}
+
+// Totals come from the API; a server without them (older build) gets them
+// summed here in exact hundredths instead of crashing the panel.
+function deriveTotals(billers) {
+    const sum = (pick) => billers.reduce((total, biller) => total + Math.round(Number(pick(biller)) * 100), 0);
+    const egp = (hundredths) => (hundredths / 100).toFixed(2);
+    const fees = sum((b) => b.totalFeesEGP);
+    const commissions = sum((b) => b.totalCommissionsEGP);
+    return {
+        paymentCount: billers.reduce((total, biller) => total + biller.paymentCount, 0),
+        totalFeesEGP: egp(fees),
+        totalCommissionsEGP: egp(commissions),
+        netFeeIncomeEGP: egp(fees - commissions),
+        failureCount: billers.reduce((total, biller) => total + biller.failureCount, 0)
+    };
+}
+
 async function loadDailySummary() {
     try {
-        const summary = await apiRequest("/admin/reports/daily-summary");
+        const date = $("summaryDate").value;
+        const summary = await apiRequest(`/admin/reports/daily-summary${date ? `?date=${encodeURIComponent(date)}` : ""}`);
+        const totals = summary.totals || deriveTotals(summary.billers || []);
         $("reconReport").innerHTML = `<h4>Daily summary · ${escapeHtml(summary.reportDate)}</h4>` +
             (summary.billers.length
-                ? `<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Biller</th><th scope="col" class="cell-num">Payments</th><th scope="col" class="cell-num">Fees</th><th scope="col" class="cell-num">Commissions</th><th scope="col" class="cell-num">Failures</th></tr></thead><tbody>${summary.billers.map((b) => `<tr><td>${escapeHtml(b.billerCode)}</td><td class="cell-num">${escapeHtml(b.paymentCount)}</td><td class="cell-num">${escapeHtml(b.totalFeesEGP)} EGP</td><td class="cell-num">${escapeHtml(b.totalCommissionsEGP)} EGP</td><td class="cell-num">${escapeHtml(b.failureCount)}</td></tr>`).join("")}</tbody></table></div>`
+                ? `<div class="table-wrap"><table class="data-table">
+                     <thead><tr><th scope="col">Biller</th><th scope="col" class="cell-num">Payments</th><th scope="col" class="cell-num">Fees</th><th scope="col" class="cell-num">Commissions</th><th scope="col" class="cell-num">Net fee income</th><th scope="col" class="cell-num">Failures</th></tr></thead>
+                     <tbody>
+                       ${summary.billers.map((b) => `<tr><td>${escapeHtml(b.billerCode)}</td><td class="cell-num">${escapeHtml(b.paymentCount)}</td><td class="cell-num">${escapeHtml(b.totalFeesEGP)} EGP</td><td class="cell-num">${escapeHtml(b.totalCommissionsEGP)} EGP</td>${moneyCell(b.netFeeIncomeEGP)}<td class="cell-num">${escapeHtml(b.failureCount)}</td></tr>`).join("")}
+                       <tr class="totals-row"><td><strong>All billers</strong></td><td class="cell-num"><strong>${escapeHtml(totals.paymentCount)}</strong></td><td class="cell-num"><strong>${escapeHtml(totals.totalFeesEGP)} EGP</strong></td><td class="cell-num"><strong>${escapeHtml(totals.totalCommissionsEGP)} EGP</strong></td><td class="cell-num ${Number(totals.netFeeIncomeEGP) < 0 ? "amount-neg" : "amount-pos"}"><strong>${escapeHtml(totals.netFeeIncomeEGP)} EGP</strong></td><td class="cell-num"><strong>${escapeHtml(totals.failureCount)}</strong></td></tr>
+                     </tbody>
+                   </table></div>`
                 : `<p class="muted">No payments recorded for this date yet.</p>`);
     } catch (error) {
         $("reconReport").innerHTML = `<p class="form-error">${escapeHtml(error.message)}</p>`;
@@ -571,6 +602,11 @@ function initAdmin() {
     $("loadNotifications").addEventListener("click", () => loadNotifications());
     $("notificationStatusFilter").addEventListener("change", () => loadNotifications());
     $("loadBatches").addEventListener("click", loadBatches);
+    // The summary is for a PayLink business day (Africa/Cairo): default to
+    // today there, never a future day - en-CA formats as YYYY-MM-DD.
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
+    $("summaryDate").value = today;
+    $("summaryDate").max = today;
     $("loadDailySummary").addEventListener("click", loadDailySummary);
     $("settlementForm").addEventListener("submit", handleSettlement);
 

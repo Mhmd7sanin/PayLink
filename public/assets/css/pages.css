@@ -103,6 +103,11 @@
 .panel-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .panel-tools input { min-height: 40px; width: 240px; }
 
+/* Inline date control: a small label above a compact field, buttons aligned. */
+.summary-date { display: grid; gap: 4px; font-size: 0.82rem; font-weight: 600; color: var(--muted); margin: 0; }
+.summary-date input { width: 172px; min-height: 44px; }
+.search-row .summary-date + button { margin-bottom: 0; }
+
 /* Data tables: compact rows, a sticky-feeling header and day groups. */
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-lg); }
 .data-table { width: 100%; border-collapse: collapse; font-size: 0.93rem; }
@@ -115,6 +120,7 @@
 .data-table tbody tr:last-child td { border-bottom: 0; }
 .row-link { cursor: pointer; transition: background-color 0.125s var(--ease); }
 .row-link:hover { background: var(--surface-2); }
+.totals-row td { background: var(--surface-2); border-top: 2px solid var(--line-strong); }
 .day-row th {
   background: var(--bg); color: var(--ink-2); font-size: 0.8rem;
   text-transform: none; letter-spacing: 0; padding: 8px 14px;
@@ -187,6 +193,33 @@
 }
 .demo-chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
 .demo-chip { font-size: 0.85rem; padding: 8px 12px; min-height: 40px; }
+
+/* Agent customer lookup: phone number in, the customer's details out. */
+.agent-lookup { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.agent-lookup label { flex: 1 1 240px; margin: 0; }
+.resolved-customer { margin-top: 8px; }
+.resolved-card {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  border: 1px solid var(--line); border-left: 3px solid var(--accent);
+  border-radius: var(--r-lg); background: var(--accent-soft);
+  padding: 12px 16px;
+  animation: fade-in 0.25s var(--ease-enter) both;
+}
+.resolved-meta { display: grid; gap: 1px; margin-right: auto; }
+.resolved-meta small { color: var(--muted); }
+.resolved-meta small:first-of-type { color: var(--ink-2); }
+.resolved-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* Native dialog for the "not a customer" case. */
+.app-dialog {
+  border: 1px solid var(--line-strong); border-radius: var(--r-lg);
+  background: var(--surface); color: var(--ink);
+  padding: 24px; max-width: 420px; width: calc(100% - 32px);
+  box-shadow: var(--shadow-lift);
+}
+.app-dialog::backdrop { background: rgba(10, 17, 30, 0.55); }
+.app-dialog h3 { margin-top: 0; }
+.app-dialog .row-actions { justify-content: flex-end; margin-top: 18px; }
 
 @media (max-width: 880px) {
   .console { grid-template-columns: minmax(0, 1fr); gap: 16px; }

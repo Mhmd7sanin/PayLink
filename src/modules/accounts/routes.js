@@ -142,6 +142,16 @@ function createAccountsRouter() {
         })
     );
 
+    // GET /customers/by-phone/:phone — AGENT only: resolves the customer being
+    // paid for from their phone number (agents never type account UUIDs).
+    router.get(
+        "/customers/by-phone/:phone",
+        requireAuth("AGENT"),
+        route(async (req, res) => {
+            res.json(await usersService.getCustomerByPhone(req.params.phone));
+        })
+    );
+
     // GET /admin/customers/:accountId/profile — one account profile (support/admin).
     router.get(
         "/admin/customers/:accountId/profile",

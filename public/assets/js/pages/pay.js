@@ -8,7 +8,10 @@ const state = {
     selectedServiceId: null,
     inquiry: null,
     idempotencyKey: null,
-    pollTimer: null
+    pollTimer: null,
+    // Agent flow: the customer resolved from a phone number, never typed
+    // as a UUID. Cleared whenever the phone input changes.
+    customer: null
 };
 
 // One-click demo values per biller + field key (mock fixtures), shown as
@@ -227,10 +230,11 @@ async function handleInquiry(event) {
 
         const account = getAccount();
         const customerAccountId =
-            account?.role === "AGENT" ? $("payCustomerAccountId").value.trim() : null;
+            account?.role === "AGENT" ? state.customer?.accountId : null;
 
         if (account?.role === "AGENT" && !customerAccountId) {
-            setError($("inquiryError"), "Enter the customer's account ID first — agents pay on behalf of a customer.");
+            setError($("inquiryError"), "Find the customer by phone number first — agents pay on behalf of a customer.");
+            $("payCustomerPhone").focus();
             return;
         }
 
@@ -298,9 +302,102 @@ function handleNewAttempt() {
     setStep("check");
 }
 
+// ---------------------------------------------------------------------------
+// Agent customer lookup: phone number -> customer, never a UUID
+// ---------------------------------------------------------------------------
+
+function initialsOf(fullName) {
+    return String(fullName || "?")
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((part) => part.charAt(0).toUpperCase())
+        .join("") || "?";
+}
+
+function clearResolvedCustomer() {
+    state.customer = null;
+    const box = $("resolvedCustomer");
+    if (box) {
+        box.hidden = true;
+        box.innerHTML = "";
+    }
+}
+
+// The not-customer case gets a real dialog; browsers without <dialog>
+// fall back to the plain alert.
+function showCustomerNotFound(phone, message) {
+    const text = message || `The phone number ${phone} does not belong to a PayLink customer account.`;
+    const dialog = $("customerNotFoundDialog");
+    $("customerNotFoundText").textContent = text;
+    if (dialog && typeof dialog.showModal === "function") {
+        dialog.showModal();
+    } else {
+        window.alert(text);
+    }
+}
+
+function renderResolvedCustomer(customer) {
+    const box = $("resolvedCustomer");
+    box.innerHTML = `
+        <div class="resolved-card">
+          <span class="avatar" aria-hidden="true">${escapeHtml(initialsOf(customer.fullName))}</span>
+          <div class="resolved-meta">
+            <strong>${escapeHtml(customer.fullName)}</strong>
+            <small>${escapeHtml(customer.phone)} · ${escapeHtml(customer.role)}</small>
+            <small class="muted">Account ${escapeHtml(customer.accountId)}</small>
+          </div>
+          <div class="resolved-chips">
+            ${statusChip(customer.accountStatus)}
+            ${customer.verificationLevel ? `<span class="status-chip">${escapeHtml(customer.verificationLevel)}</span>` : ""}
+          </div>
+        </div>`;
+    box.hidden = false;
+}
+
+async function findCustomer() {
+    const phone = $("payCustomerPhone").value.trim();
+    setError($("customerLookupError"), "");
+    if (!phone) {
+        setError($("customerLookupError"), "Enter the customer's phone number first.");
+        $("payCustomerPhone").focus();
+        return;
+    }
+
+    const button = $("findCustomerButton");
+    button.disabled = true;
+    try {
+        const customer = await apiRequest(`/customers/by-phone/${encodeURIComponent(phone)}`);
+        state.customer = customer;
+        renderResolvedCustomer(customer);
+    } catch (error) {
+        clearResolvedCustomer();
+        showCustomerNotFound(
+            phone,
+            error.code === "CUSTOMER_NOT_FOUND"
+                ? `The phone number ${phone} does not belong to a PayLink customer account.`
+                : error.message
+        );
+    } finally {
+        button.disabled = false;
+    }
+}
+
 if (initHeader("pay")) {
     if (getAccount()?.role === "AGENT") {
         $("agentCustomerPanel").hidden = false;
+        $("findCustomerButton").addEventListener("click", findCustomer);
+        $("payCustomerPhone").addEventListener("keydown", (event) => {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                findCustomer();
+            }
+        });
+        // Any edit invalidates the resolved customer: never pay for a
+        // stale account after the phone changed.
+        $("payCustomerPhone").addEventListener("input", () => {
+            clearResolvedCustomer();
+            setError($("customerLookupError"), "");
+        });
     }
     newIdempotencyKey();
     $("inquiryForm").addEventListener("submit", handleInquiry);

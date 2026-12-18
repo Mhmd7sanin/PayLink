@@ -194,6 +194,9 @@ async function listSettlementBatches(client) {
 // fees (COMPLETED only; failed holds are released, never captured);
 // totalCommissionsEGP = commission rows of that day's payments; failureCount
 // = FAILED or REFUNDED payments that day. NUMERIC sums stay exact in SQL.
+// The day is the Africa/Cairo business day (same boundary as the fraud daily
+// limit): payments made just after midnight Cairo time are stored on the
+// previous UTC date, so a UTC day would file them under yesterday.
 async function findDailySummaryRows(date, client) {
     const result = await db(client).query(
         `SELECT b.biller_id, b.biller_code,
@@ -205,8 +208,8 @@ async function findDailySummaryRows(date, client) {
          JOIN service s ON s.service_id = p.service_id
          JOIN biller b ON b.biller_id = s.biller_id
          LEFT JOIN commission c ON c.payment_id = p.payment_id
-         WHERE p.created_at >= $1::date
-           AND p.created_at < $1::date + INTERVAL '1 day'
+         WHERE p.created_at >= ($1::date::timestamp AT TIME ZONE 'Africa/Cairo')
+           AND p.created_at < (($1::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'Africa/Cairo')
          GROUP BY b.biller_id, b.biller_code
          ORDER BY b.biller_code ASC`,
         [date]

@@ -135,7 +135,23 @@ async function listAccountsForAdmin({ role } = {}) {
     }));
 }
 
+// Resolves the customer an agent is paying for from a phone number.
+// Only CUSTOMER accounts can be paid for; anything else is a 404 so the
+// agent gets one clear message ("no customer with this number").
+async function getCustomerByPhone(phone) {
+    const cleanPhone = String(phone ?? "").trim();
+    if (!cleanPhone) {
+        throw new HttpError(400, "VALIDATION_ERROR", "phone is required");
+    }
+    const row = await usersRepository.findAccountByPhone(cleanPhone);
+    if (!row || row.role !== "CUSTOMER") {
+        throw new HttpError(404, "CUSTOMER_NOT_FOUND", "No customer account uses this phone number");
+    }
+    return toAccountDto(row);
+}
+
 module.exports = {
+    getCustomerByPhone,
     listAccountsForAdmin,
     ROLES,
     ACCOUNT_STATUSES,

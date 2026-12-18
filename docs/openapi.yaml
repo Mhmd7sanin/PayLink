@@ -459,21 +459,33 @@ components:
               status: { type: string, example: OPEN }
     DailyBillerSummary:
       type: object
-      required: [reportDate, billers]
+      required: [reportDate, billers, totals]
       properties:
         reportDate: { type: string, format: date }
         billers:
           type: array
           items:
             type: object
-            required: [billerId, billerCode, paymentCount, totalFeesEGP, totalCommissionsEGP, failureCount]
+            required: [billerId, billerCode, paymentCount, totalFeesEGP, totalCommissionsEGP, netFeeIncomeEGP, failureCount]
             properties:
               billerId: { $ref: '#/components/schemas/Uuid' }
               billerCode: { type: string }
               paymentCount: { type: integer }
               totalFeesEGP: { $ref: '#/components/schemas/Money' }
               totalCommissionsEGP: { $ref: '#/components/schemas/Money' }
+              netFeeIncomeEGP:
+                allOf: [{ $ref: '#/components/schemas/Money' }]
+                description: What PayLink keeps from the fee (fees minus agent commissions).
               failureCount: { type: integer }
+        totals:
+          type: object
+          required: [paymentCount, totalFeesEGP, totalCommissionsEGP, netFeeIncomeEGP, failureCount]
+          properties:
+            paymentCount: { type: integer }
+            totalFeesEGP: { $ref: '#/components/schemas/Money' }
+            totalCommissionsEGP: { $ref: '#/components/schemas/Money' }
+            netFeeIncomeEGP: { $ref: '#/components/schemas/Money' }
+            failureCount: { type: integer }
     NotificationAttempt:
       type: object
       required: [attemptId, attemptNumber, result, attemptedAt]
@@ -631,6 +643,30 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AuthResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /customers/by-phone/{phone}:
+    get:
+      tags: [Accounts and Wallet]
+      operationId: getCustomerByPhone
+      summary: Agent — resolve the paying customer by phone number
+      description: >
+        Agents pay on behalf of a customer and identify them by phone number,
+        never by account UUID. Only CUSTOMER accounts resolve; any other phone
+        is 404 CUSTOMER_NOT_FOUND. Returns the public account DTO (never a
+        password) so the agent can confirm the customer before paying.
+      parameters:
+        - name: phone
+          in: path
+          required: true
+          schema: { type: string, example: "01000000001" }
+      responses:
+        '200':
+          description: The customer account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /accounts/me:
     get:
       tags: [Accounts and Wallet]

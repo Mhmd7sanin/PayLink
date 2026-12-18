@@ -105,7 +105,10 @@
             <h3>Reconciliation</h3>
             <div class="search-row">
               <button type="button" id="loadBatches" class="secondary">Load batches</button>
-              <button type="button" id="loadDailySummary" class="secondary">Daily summary today</button>
+              <label class="summary-date">Daily summary for
+                <input id="summaryDate" type="date" aria-label="Daily summary date">
+              </label>
+              <button type="button" id="loadDailySummary" class="secondary">Load summary</button>
             </div>
             <div id="batchesList" class="list"><p class="muted">Not loaded.</p></div>
             <div id="reconReport"></div>

@@ -344,3 +344,43 @@ test("applyTemporaryBlock validates client, blockedUntil, and account existence"
         (error) => error.statusCode === 404 && error.code === "ACCOUNT_NOT_FOUND"
     );
 });
+
+test("agent resolves the paying customer by phone (never a UUID); non-customers and unknown phones are 404", async () => {
+    const agent = await registerUser("AGENT");
+    const customer = await registerUser("CUSTOMER");
+    const otherAgent = await registerUser("AGENT");
+
+    const found = await request(app)
+        .get(`/customers/by-phone/${encodeURIComponent(customer.account.phone)}`)
+        .set(authHeader(agent))
+        .expect(200);
+
+    assert.equal(found.body.accountId, customer.account.accountId);
+    assert.equal(found.body.fullName, customer.account.fullName);
+    assert.equal(found.body.phone, customer.account.phone);
+    assert.equal(found.body.role, "CUSTOMER");
+    assert.equal(found.body.verificationLevel, "BASIC");
+    assert.equal(found.body.passwordHash, undefined, "never returns a password hash");
+
+    // A phone that belongs to an agent account is not a customer.
+    const agentPhone = await request(app)
+        .get(`/customers/by-phone/${encodeURIComponent(otherAgent.account.phone)}`)
+        .set(authHeader(agent))
+        .expect(404);
+    assert.equal(agentPhone.body.error.code, "CUSTOMER_NOT_FOUND");
+
+    const unknown = await request(app)
+        .get("/customers/by-phone/01099999999")
+        .set(authHeader(agent))
+        .expect(404);
+    assert.equal(unknown.body.error.code, "CUSTOMER_NOT_FOUND");
+
+    // Customers cannot look up other accounts; anonymous callers are 401.
+    await request(app)
+        .get(`/customers/by-phone/${encodeURIComponent(customer.account.phone)}`)
+        .set(authHeader(customer))
+        .expect(403);
+    await request(app)
+        .get(`/customers/by-phone/${encodeURIComponent(customer.account.phone)}`)
+        .expect(401);
+});

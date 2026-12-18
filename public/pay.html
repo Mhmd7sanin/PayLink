@@ -40,8 +40,16 @@
 
       <div id="agentCustomerPanel" class="panel" hidden>
         <h3>Paying on behalf of a customer</h3>
-        <p class="muted">Agents: enter the customer&rsquo;s account ID. The bill, limits and wallet charge apply to the customer; you earn the commission on completion.</p>
-        <label>Customer account ID<input id="payCustomerAccountId" placeholder="UUID"></label>
+        <p class="muted">Agents: enter the customer&rsquo;s phone number to find their account. The bill, limits and wallet charge apply to the customer; you earn the commission on completion.</p>
+        <div class="agent-lookup">
+          <label>Customer phone number
+            <input id="payCustomerPhone" inputmode="tel" autocomplete="off" placeholder="01000000001" aria-describedby="customerLookupHint">
+          </label>
+          <button type="button" id="findCustomerButton" class="secondary">Find customer</button>
+        </div>
+        <p class="muted" id="customerLookupHint">The customer&rsquo;s details appear here before you continue.</p>
+        <p class="form-error" id="customerLookupError" role="alert"></p>
+        <div id="resolvedCustomer" class="resolved-customer" hidden></div>
       </div>
 
       <form id="inquiryForm" class="panel">
@@ -76,6 +84,15 @@
       <div id="paymentResult" class="result hidden" role="status"></div>
     </section>
   </main>
+
+  <dialog id="customerNotFoundDialog" class="app-dialog" aria-labelledby="customerNotFoundTitle">
+    <h3 id="customerNotFoundTitle">No customer with this number</h3>
+    <p id="customerNotFoundText">This phone number does not belong to a PayLink customer account.</p>
+    <form method="dialog" class="row-actions">
+      <button class="primary" value="close">Try another number</button>
+    </form>
+  </dialog>
+
   <script type="module" src="/assets/js/pages/pay.js"></script>
 </body>
 </html>
