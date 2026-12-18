@@ -190,7 +190,7 @@ services:
     environment:
       TOPUPNET_MOCK_PORT: 4010
       TOPUPNET_MOCK_MODE: ${TOPUPNET_MOCK_MODE:-accepted-success}
-      PAYLINK_CALLBACK_URL: http://app:3000/callbacks/top-up-net
+      PAYLINK_CALLBACK_URL: ${PAYLINK_CALLBACK_URL:-http://app:3000/callbacks/top-up-net}
       TOPUPNET_CALLBACK_DELAY_MS: ${TOPUPNET_CALLBACK_DELAY_MS:-100}
       TOPUPNET_SECRET: ${TOPUPNET_SECRET:?Set TOPUPNET_SECRET in .env}
       # Auto settlement files: every N settled payments this mock publishes the

@@ -104,16 +104,22 @@ async function insertSettlementEntry(client, {
 // batch is always returned and judged on its merits. (The current batch is
 // inserted as RECEIVED before this query and has no entries yet, so it can
 // never exclude its own payments.)
+//
+// The day is the Africa/Cairo business day (the same boundary as the daily
+// summary and the fraud daily limit). already_settled says an earlier batch
+// already has an entry for the payment, so an explicitly referenced one is
+// flagged by the comparator instead of being matched (and settled) twice.
 async function findPaymentsForReconciliation({ billerId, settlementDate, paymentReferences }, client) {
     const result = await db(client).query(
         `SELECT p.payment_id, p.payment_reference, p.biller_reference,
                 p.bill_amount::text AS bill_amount, p.service_fee::text AS service_fee, p.total_amount::text AS total_amount,
-                p.status, p.service_id
+                p.status, p.service_id,
+                EXISTS (SELECT 1 FROM settlement_entry se WHERE se.payment_reference = p.payment_reference) AS already_settled
          FROM payment p
          JOIN service s ON s.service_id = p.service_id
-         WHERE (s.biller_id = $1
-                AND p.created_at >= $2::date
-                AND p.created_at < $2::date + INTERVAL '1 day'
+         WHERE ((s.biller_id = $1
+                AND p.created_at >= ($2::date::timestamp AT TIME ZONE 'Africa/Cairo')
+                AND p.created_at < (($2::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'Africa/Cairo')
                 AND NOT EXISTS (
                     SELECT 1
                     FROM settlement_entry prior_entry
@@ -124,7 +130,7 @@ async function findPaymentsForReconciliation({ billerId, settlementDate, payment
                       AND prior_batch.status = 'PROCESSED'
                       AND prior_entry.payment_reference = p.payment_reference
                 ))
-            OR p.payment_reference = ANY($3::text[])
+            OR p.payment_reference = ANY($3::text[]))
          ORDER BY p.created_at ASC, p.payment_reference ASC`,
         [billerId, settlementDate, paymentReferences]
     );

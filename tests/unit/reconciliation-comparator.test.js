@@ -784,3 +784,17 @@ test("reports MISSING_PAYMENT_REFERENCE for an entry with a null paymentReferenc
         ]
     });
 });
+
+// --- Settling twice never happens (cross-batch safety) ----------------------
+
+test("a payment already settled in an earlier batch is flagged PAYMENT_ALREADY_SETTLED and not matched again", () => {
+    const result = comparePayments(
+        [{ paymentReference: "PAY-1", billAmountEGP: "100.00", billerReference: "EC-1", status: "COMPLETED", alreadySettled: true }],
+        [{ paymentReference: "PAY-1", billerReference: "EC-1", amountEGP: "100.00", paymentResult: "PAID" }]
+    );
+
+    assert.deepEqual(result.matched, []);
+    assert.deepEqual(result.discrepancies.map((d) => d.discrepancyType), ["PAYMENT_ALREADY_SETTLED"]);
+    assert.match(result.discrepancies[0].reason, /already settled/);
+});
+

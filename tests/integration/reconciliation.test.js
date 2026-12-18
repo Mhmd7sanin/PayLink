@@ -965,3 +965,30 @@ test("later incremental batches do not rewrite historical reports or discrepanci
     assert.equal(await countRows("settlement_batch"), 2);
     assert.equal(await countRows("reconciliation_report"), 2);
 });
+
+test("a payment settled in an earlier batch is flagged PAYMENT_ALREADY_SETTLED, never matched twice or re-flagged missing", async () => {
+    const support = await registerUser("SUPPORT_EMPLOYEE");
+    const customer = await registerUser("CUSTOMER");
+    await insertPayment({ paymentReference: "PAY-20261210-300001", billerReference: "EC-300001", customer });
+
+    const entry = { paymentReference: "PAY-20261210-300001", billerReference: "EC-300001", amountEGP: "350.00", paymentResult: "PAID" };
+    const first = await request(app)
+        .post("/reconciliation/settlements")
+        .set(authHeader(support))
+        .send({ billerId: ELECTROCO.billerId, settlementDate: SETTLEMENT_DATE, submissionId: "double-settle-0", entries: [entry] })
+        .expect(201);
+    assert.equal(first.body.discrepancies.length, 0);
+
+    const second = await request(app)
+        .post("/reconciliation/settlements")
+        .set(authHeader(support))
+        .send({ billerId: ELECTROCO.billerId, settlementDate: SETTLEMENT_DATE, submissionId: "double-settle-1", entries: [entry] })
+        .expect(201);
+    assert.deepEqual(second.body.discrepancies.map((d) => d.discrepancyType), ["PAYMENT_ALREADY_SETTLED"]);
+
+    // The payment was matched exactly once across both batches.
+    const matchedRows = await testPool.query(
+        "SELECT count(*)::int AS n FROM settlement_entry WHERE matched_payment_id IS NOT NULL"
+    );
+    assert.equal(matchedRows.rows[0].n, 1);
+});

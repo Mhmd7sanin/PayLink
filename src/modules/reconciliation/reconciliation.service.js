@@ -192,7 +192,8 @@ async function submitSettlement(input, { actorAccountId = null } = {}) {
             billerReference: row.biller_reference,
             billAmountEGP: formatEGP(row.bill_amount),
             totalAmountEGP: formatEGP(row.total_amount),
-            status: row.status
+            status: row.status,
+            alreadySettled: Boolean(row.already_settled)
         }));
 
         let comparison;

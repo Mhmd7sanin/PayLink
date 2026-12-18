@@ -201,11 +201,24 @@ function comparePayments(payments, settlementEntries) {
         }
 
         if (!amountMismatch && !billerReferenceMismatch && !paidAtBillerMarkedFailed) {
-            matched.push({
-                paymentReference: entry.paymentReference,
-                billAmountEGP: expectedAmountEGP,
-                settlementAmountEGP: actualAmountEGP
-            });
+            // A payment settled in an earlier batch is never settled again:
+            // the unique index on matched_payment_id would reject it.
+            if (payment.alreadySettled === true) {
+                discrepancies.push({
+                    discrepancyType: "PAYMENT_ALREADY_SETTLED",
+                    paymentReference: entry.paymentReference,
+                    billerReference: entry.billerReference ?? null,
+                    expectedAmountEGP,
+                    actualAmountEGP,
+                    reason: `Payment ${entry.paymentReference} was already settled in an earlier settlement batch`
+                });
+            } else {
+                matched.push({
+                    paymentReference: entry.paymentReference,
+                    billAmountEGP: expectedAmountEGP,
+                    settlementAmountEGP: actualAmountEGP
+                });
+            }
         }
     }
 
