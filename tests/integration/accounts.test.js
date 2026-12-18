@@ -384,3 +384,195 @@ test("agent resolves the paying customer by phone (never a UUID); non-customers 
         .get(`/customers/by-phone/${encodeURIComponent(customer.account.phone)}`)
         .expect(401);
 });
+
+test("a blocked account cannot log in (any role) and gets ACCOUNT_BLOCKED; a wrong password stays 401", async () => {
+    const admin = await registerUser("ADMIN");
+
+    for (const role of ["CUSTOMER", "AGENT", "SUPPORT_EMPLOYEE"]) {
+        const victim = await registerUser(role);
+        const phone = victim.account.phone;
+
+        await request(app)
+            .post(`/accounts/${victim.account.accountId}/block`)
+            .set(authHeader(admin))
+            .send({ reason: "Blocked in a test" })
+            .expect(200);
+
+        const blocked = await request(app)
+            .post("/auth/login")
+            .send({ phone, password: "password123" })
+            .expect(403);
+        assert.equal(blocked.body.error.code, "ACCOUNT_BLOCKED");
+        assert.match(blocked.body.error.message, /support/i);
+        assert.equal(blocked.body.accessToken, undefined);
+
+        // A wrong password on a blocked account is still a plain 401: the
+        // block is only revealed after the credentials check.
+        const wrong = await request(app)
+            .post("/auth/login")
+            .send({ phone, password: "not-the-password" })
+            .expect(401);
+        assert.equal(wrong.body.error.code, "INVALID_CREDENTIALS");
+
+        await request(app)
+            .post(`/accounts/${victim.account.accountId}/unblock`)
+            .set(authHeader(admin))
+            .send({})
+            .expect(200);
+
+        await request(app)
+            .post("/auth/login")
+            .send({ phone, password: "password123" })
+            .expect(200);
+    }
+});
+
+test("staff onboarding: support creates customers/agents, admin also support, never admins", async () => {
+    const support = await registerUser("SUPPORT_EMPLOYEE");
+    const admin = await registerUser("ADMIN");
+
+    const createdCustomer = await request(app)
+        .post("/admin/accounts")
+        .set(authHeader(support))
+        .send({ fullName: "Onboarded Customer", phone: "01000000901", password: "password123", role: "CUSTOMER", verificationLevel: "VERIFIED" })
+        .expect(201);
+    assert.equal(createdCustomer.body.role, "CUSTOMER");
+    assert.equal(createdCustomer.body.verificationLevel, "VERIFIED");
+    assert.equal(createdCustomer.body.accountStatus, "ACTIVE");
+    assert.equal(createdCustomer.body.passwordHash, undefined);
+
+    const wallet = await testPool.query("SELECT count(*)::int AS n FROM wallet WHERE account_id = $1", [createdCustomer.body.accountId]);
+    assert.equal(wallet.rows[0].n, 1);
+
+    await request(app)
+        .post("/admin/accounts")
+        .set(authHeader(support))
+        .send({ fullName: "Onboarded Agent", phone: "01000000902", password: "password123", role: "AGENT" })
+        .expect(201);
+
+    // Support cannot create support (or anything above its own role).
+    await request(app)
+        .post("/admin/accounts")
+        .set(authHeader(support))
+        .send({ fullName: "Sneaky Support", phone: "01000000903", password: "password123", role: "SUPPORT_EMPLOYEE" })
+        .expect(403);
+
+    // Admin can create support (no wallet) but never admins.
+    const createdSupport = await request(app)
+        .post("/admin/accounts")
+        .set(authHeader(admin))
+        .send({ fullName: "Onboarded Support", phone: "01000000904", password: "password123", role: "SUPPORT_EMPLOYEE" })
+        .expect(201);
+    assert.equal(createdSupport.body.role, "SUPPORT_EMPLOYEE");
+    const supportWallet = await testPool.query("SELECT count(*)::int AS n FROM wallet WHERE account_id = $1", [createdSupport.body.accountId]);
+    assert.equal(supportWallet.rows[0].n, 0);
+
+    await request(app)
+        .post("/admin/accounts")
+        .set(authHeader(admin))
+        .send({ fullName: "Second Admin", phone: "01000000905", password: "password123", role: "ADMIN" })
+        .expect(403);
+
+    // Duplicate phone, short password, bad role/level, wrong roles.
+    await request(app)
+        .post("/admin/accounts")
+        .set(authHeader(admin))
+        .send({ fullName: "Dup", phone: "01000000901", password: "password123", role: "CUSTOMER" })
+        .expect(409);
+    await request(app)
+        .post("/admin/accounts")
+        .set(authHeader(admin))
+        .send({ fullName: "Short", phone: "01000000906", password: "short", role: "CUSTOMER" })
+        .expect(400);
+    await request(app)
+        .post("/admin/accounts")
+        .set(authHeader(admin))
+        .send({ fullName: "Bad level", phone: "01000000907", password: "password123", role: "CUSTOMER", verificationLevel: "GOLD" })
+        .expect(400);
+    await request(app)
+        .post("/admin/accounts")
+        .set(authHeader(await registerUser("CUSTOMER")))
+        .send({ fullName: "Nope", phone: "01000000908", password: "password123", role: "CUSTOMER" })
+        .expect(403);
+    await request(app)
+        .post("/admin/accounts")
+        .send({ fullName: "Anon", phone: "01000000909", password: "password123", role: "CUSTOMER" })
+        .expect(401);
+
+    // The staff-created accounts are real logins, and the action is audited.
+    await request(app)
+        .post("/auth/login")
+        .send({ phone: "01000000904", password: "password123" })
+        .expect(200);
+    const audit = await testPool.query(
+        "SELECT count(*)::int AS n FROM audit_log WHERE action = 'ACCOUNT_CREATED_BY_STAFF'"
+    );
+    assert.equal(audit.rows[0].n, 3);
+});
+
+test("support/admin can switch a customer between BASIC and VERIFIED (audited); other roles cannot", async () => {
+    const admin = await registerUser("ADMIN");
+    const support = await registerUser("SUPPORT_EMPLOYEE");
+    const customer = await registerUser("CUSTOMER");
+    const accountId = customer.account.accountId;
+
+    const toVerified = await request(app)
+        .post(`/admin/customers/${accountId}/verification-level`)
+        .set(authHeader(support))
+        .send({ level: "VERIFIED" })
+        .expect(200);
+    assert.equal(toVerified.body.verificationLevel, "VERIFIED");
+
+    const toBasic = await request(app)
+        .post(`/admin/customers/${accountId}/verification-level`)
+        .set(authHeader(admin))
+        .send({ level: "basic" })
+        .expect(200);
+    assert.equal(toBasic.body.verificationLevel, "BASIC");
+
+    const audits = await testPool.query(
+        "SELECT count(*)::int AS n FROM audit_log WHERE action = 'ACCOUNT_VERIFICATION_CHANGED' AND target_id = $1",
+        [accountId]
+    );
+    assert.equal(audits.rows[0].n, 2);
+
+    // Invalid level, a non-customer target, and the wrong roles.
+    await request(app).post(`/admin/customers/${accountId}/verification-level`).set(authHeader(admin)).send({ level: "GOLD" }).expect(400);
+    await request(app).post(`/admin/customers/${accountId}/verification-level`).set(authHeader(admin)).send({}).expect(400);
+    await request(app)
+        .post(`/admin/customers/${(await registerUser("AGENT")).account.accountId}/verification-level`)
+        .set(authHeader(admin))
+        .send({ level: "VERIFIED" })
+        .expect(400);
+    await request(app).post(`/admin/customers/${accountId}/verification-level`).set(authHeader(customer)).send({ level: "VERIFIED" }).expect(403);
+    await request(app).post(`/admin/customers/${accountId}/verification-level`).send({ level: "VERIFIED" }).expect(401);
+});
+
+test("a customer switches their own verification level both ways (audited); agents cannot", async () => {
+    const customer = await registerUser("CUSTOMER");
+
+    const verified = await request(app)
+        .post("/accounts/me/verification-level")
+        .set(authHeader(customer))
+        .send({ level: "VERIFIED" })
+        .expect(200);
+    assert.equal(verified.body.verificationLevel, "VERIFIED");
+
+    const backToBasic = await request(app)
+        .post("/accounts/me/verification-level")
+        .set(authHeader(customer))
+        .send({ level: "BASIC" })
+        .expect(200);
+    assert.equal(backToBasic.body.verificationLevel, "BASIC");
+
+    await request(app).post("/accounts/me/verification-level").set(authHeader(customer)).send({ level: "GOLD" }).expect(400);
+
+    const agent = await registerUser("AGENT");
+    await request(app).post("/accounts/me/verification-level").set(authHeader(agent)).send({ level: "VERIFIED" }).expect(403);
+
+    const audits = await testPool.query(
+        "SELECT count(*)::int AS n FROM audit_log WHERE action = 'ACCOUNT_VERIFICATION_CHANGED' AND target_id = $1",
+        [customer.account.accountId]
+    );
+    assert.equal(audits.rows[0].n, 2);
+});

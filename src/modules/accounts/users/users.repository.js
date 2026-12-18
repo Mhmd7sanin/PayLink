@@ -40,11 +40,12 @@ async function createAccount(client, { userId, role }) {
     return result.rows[0].account_id;
 }
 
-// Creates the BASIC customer profile linked to an account.
-async function createCustomerProfile(client, accountId) {
+// Creates the customer profile linked to an account (BASIC unless a staff
+// member created it as VERIFIED).
+async function createCustomerProfile(client, accountId, verificationLevel = "BASIC") {
     await db(client).query(
-        "INSERT INTO customer (account_id, verification_level) VALUES ($1, 'BASIC')",
-        [accountId]
+        "INSERT INTO customer (account_id, verification_level) VALUES ($1, $2)",
+        [accountId, verificationLevel]
     );
 }
 
@@ -52,6 +53,12 @@ async function createCustomerProfile(client, accountId) {
 async function findAccountByPhone(phone, client) {
     const result = await db(client).query(`${ACCOUNT_SELECT} WHERE u.phone = $1`, [phone]);
     return result.rows[0] || null;
+}
+
+// Sets a customer's verification level and returns the refreshed account row.
+async function setVerificationLevel(client, accountId, level) {
+    await db(client).query("UPDATE customer SET verification_level = $2 WHERE account_id = $1", [accountId, level]);
+    return findAccountById(accountId, client);
 }
 
 // Finds an account (with user and customer profile) by account id.
@@ -126,5 +133,6 @@ module.exports = {
     findAccountById,
     updateVerification,
     setAccountStatus,
+    setVerificationLevel,
     setBlockedUntil
 };

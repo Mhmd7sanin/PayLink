@@ -5,9 +5,11 @@ const walletsService = require("./wallets/wallets.service");
 const { verifyToken } = require("./auth/token");
 const { HttpError } = require("./errors");
 
-// Builds auth middleware: requires a valid Bearer token, optionally restricted to roles.
+// Builds auth middleware: requires a valid Bearer token, optionally
+// restricted to roles, and an account that is still usable - a block
+// applies to the very next request, not at token expiry.
 function requireAuth(...allowedRoles) {
-    return (req, res, next) => {
+    return async (req, res, next) => {
         const header = req.get("authorization") || "";
         const [scheme, token] = header.split(" ");
 
@@ -24,6 +26,12 @@ function requireAuth(...allowedRoles) {
 
         if (allowedRoles.length > 0 && !allowedRoles.includes(payload.role)) {
             return next(new HttpError(403, "FORBIDDEN", "This role cannot perform this operation"));
+        }
+
+        try {
+            await usersService.assertAccountActive(payload.sub);
+        } catch (error) {
+            return next(error);
         }
 
         req.auth = { accountId: payload.sub, role: payload.role };
@@ -79,6 +87,22 @@ function createAccountsRouter() {
         requireAuth("CUSTOMER"),
         route(async (req, res) => {
             res.json(await usersService.verifyUser(req.auth.accountId));
+        })
+    );
+
+    // POST /accounts/me/verification-level — the signed-in customer switches
+    // between BASIC and VERIFIED (both directions, audited).
+    router.post(
+        "/accounts/me/verification-level",
+        requireAuth("CUSTOMER"),
+        route(async (req, res) => {
+            res.json(
+                await usersService.setCustomerVerificationLevel(
+                    req.auth.accountId,
+                    req.auth.accountId,
+                    req.body?.level
+                )
+            );
         })
     );
 
@@ -139,6 +163,32 @@ function createAccountsRouter() {
                 req.body || {}
             );
             res.status(201).json(result);
+        })
+    );
+
+    // POST /admin/accounts — staff onboarding (support: customer/agent,
+    // admin: also support). Audited; never creates admin accounts.
+    router.post(
+        "/admin/accounts",
+        requireAuth("SUPPORT_EMPLOYEE", "ADMIN"),
+        route(async (req, res) => {
+            res.status(201).json(await authService.createAccountAsStaff(req.auth, req.body || {}));
+        })
+    );
+
+    // POST /admin/customers/:accountId/verification-level — support/admin
+    // switches a customer between BASIC and VERIFIED (audited).
+    router.post(
+        "/admin/customers/:accountId/verification-level",
+        requireAuth("SUPPORT_EMPLOYEE", "ADMIN"),
+        route(async (req, res) => {
+            res.json(
+                await usersService.setCustomerVerificationLevel(
+                    req.auth.accountId,
+                    req.params.accountId,
+                    req.body?.level
+                )
+            );
         })
     );
 

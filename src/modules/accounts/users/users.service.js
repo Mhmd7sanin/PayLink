@@ -135,6 +135,45 @@ async function listAccountsForAdmin({ role } = {}) {
     }));
 }
 
+// Guards every authenticated request: a blocked account cannot act, even
+// with a token issued before the block (a support block takes effect now,
+// not when the token expires). One indexed lookup per request.
+async function assertAccountActive(accountId) {
+    const row = await usersRepository.findAccountById(accountId);
+    if (!row) {
+        throw new HttpError(401, "ACCOUNT_NOT_FOUND", "Account no longer exists");
+    }
+    if (row.account_status === "BLOCKED") {
+        throw new HttpError(403, "ACCOUNT_BLOCKED", "This account is blocked. Contact customer support to resolve it.");
+    }
+    return row;
+}
+
+// Sets a customer's verification level (support/admin action, audited).
+// BASIC lowers the daily limit to 5,000 EGP, VERIFIED raises it to 30,000.
+async function setCustomerVerificationLevel(actorAccountId, accountId, level) {
+    const cleanLevel = String(level || "").toUpperCase();
+    if (!["BASIC", "VERIFIED"].includes(cleanLevel)) {
+        throw new HttpError(400, "VALIDATION_ERROR", "level must be BASIC or VERIFIED");
+    }
+    const row = await getAccountRowOr404(accountId);
+    if (row.role !== "CUSTOMER") {
+        throw new HttpError(400, "VALIDATION_ERROR", "Only customer accounts have a verification level");
+    }
+
+    return withTransaction(async (client) => {
+        const updated = await usersRepository.setVerificationLevel(client, accountId, cleanLevel);
+        await writeAudit(client, {
+            actorAccountId,
+            action: "ACCOUNT_VERIFICATION_CHANGED",
+            targetType: "Account",
+            targetId: accountId,
+            reason: `Verification level ${row.verification_level || "BASIC"} -> ${cleanLevel}`
+        });
+        return toAccountDto(updated);
+    });
+}
+
 // Resolves the customer an agent is paying for from a phone number.
 // Only CUSTOMER accounts can be paid for; anything else is a 404 so the
 // agent gets one clear message ("no customer with this number").
@@ -152,6 +191,7 @@ async function getCustomerByPhone(phone) {
 
 module.exports = {
     getCustomerByPhone,
+    setCustomerVerificationLevel,
     listAccountsForAdmin,
     ROLES,
     ACCOUNT_STATUSES,
@@ -159,5 +199,6 @@ module.exports = {
     verifyUser,
     blockAccount,
     unblockAccount,
-    applyTemporaryBlock
+    applyTemporaryBlock,
+    assertAccountActive
 };
