@@ -1905,3 +1905,93 @@ test("seed promotion remains untouched after promotion administration tests", as
     assert.equal(new Date(row.start_date).toISOString(), "2026-01-01T00:00:00.000Z");
     assert.equal(new Date(row.end_date).toISOString(), "2026-12-31T00:00:00.000Z");
 });
+
+test("POST /admin/fee-rules creates a rule for a service (ADMIN), with validation and audit", async () => {
+    const admin = await registerUser("ADMIN");
+    const customer = await registerUser("CUSTOMER");
+
+    // An inactive rule for a seeded service: created + audited, quotes unchanged.
+    const created = await request(app)
+        .post("/admin/fee-rules")
+        .set(authHeader(admin))
+        .send({ serviceId: SEED.electrocoServiceId, calculationType: "FIXED", fixedAmountEGP: "3.25", isActive: false })
+        .expect(201);
+    assert.equal(created.body.calculationType, "FIXED");
+    assert.equal(created.body.fixedAmountEGP, "3.25");
+    assert.equal(created.body.isActive, false);
+    const audit = await testPool.query(
+        "SELECT count(*)::int AS n FROM audit_log WHERE action = 'FEE_RULE_CREATED' AND target_id = $1",
+        [created.body.ruleId]
+    );
+    assert.equal(audit.rows[0].n, 1);
+
+    // Percentage rules keep their minimum fee.
+    const percentage = await request(app)
+        .post("/admin/fee-rules")
+        .set(authHeader(admin))
+        .send({ serviceId: SEED.topupnetServiceId, calculationType: "PERCENTAGE", percentage: "2.5", minimumFeeEGP: "2.00", isActive: false })
+        .expect(201);
+    assert.equal(percentage.body.percentage, "2.5000");
+    assert.equal(percentage.body.minimumFeeEGP, "2.00");
+
+    // Validation: bad type, missing required amount, irrelevant field, bad id.
+    await request(app).post("/admin/fee-rules").set(authHeader(admin))
+        .send({ serviceId: SEED.electrocoServiceId, calculationType: "BOTH", fixedAmountEGP: "1.00" }).expect(400);
+    await request(app).post("/admin/fee-rules").set(authHeader(admin))
+        .send({ serviceId: SEED.electrocoServiceId, calculationType: "FIXED" }).expect(400);
+    await request(app).post("/admin/fee-rules").set(authHeader(admin))
+        .send({ serviceId: SEED.electrocoServiceId, calculationType: "FIXED", fixedAmountEGP: "1.00", percentage: "1" }).expect(400);
+    await request(app).post("/admin/fee-rules").set(authHeader(admin))
+        .send({ serviceId: "not-a-uuid", calculationType: "FIXED", fixedAmountEGP: "1.00" }).expect(400);
+
+    // Unknown service is a clear 404 (foreign key), never a 500.
+    await request(app).post("/admin/fee-rules").set(authHeader(admin))
+        .send({ serviceId: "99999999-9999-4999-8999-999999999999", calculationType: "FIXED", fixedAmountEGP: "1.00" })
+        .expect(404);
+
+    // Roles: only ADMIN writes.
+    await request(app).post("/admin/fee-rules").set(authHeader(customer))
+        .send({ serviceId: SEED.electrocoServiceId, calculationType: "FIXED", fixedAmountEGP: "1.00" }).expect(403);
+    await request(app).post("/admin/fee-rules")
+        .send({ serviceId: SEED.electrocoServiceId, calculationType: "FIXED", fixedAmountEGP: "1.00" }).expect(401);
+
+    // Keep the shared test database clean for the other suites.
+    await testPool.query("DELETE FROM fee_rule WHERE rule_id IN ($1, $2)", [created.body.ruleId, percentage.body.ruleId]);
+});
+
+
+test("electricity and water services accept FIXED fee rules only (brief section 2.6)", async () => {
+    const admin = await registerUser("ADMIN");
+
+    for (const serviceId of [SEED.electrocoServiceId, SEED.aquacoServiceId]) {
+        const res = await request(app)
+            .post("/admin/fee-rules")
+            .set(authHeader(admin))
+            .send({ serviceId, calculationType: "PERCENTAGE", percentage: "1.5", isActive: false })
+            .expect(400);
+        assert.equal(res.body.error.code, "VALIDATION_ERROR");
+        assert.match(res.body.error.message, /FIXED fee only/);
+    }
+
+    // Mobile top-up keeps percentage + minimum fee.
+    await request(app)
+        .post("/admin/fee-rules")
+        .set(authHeader(admin))
+        .send({ serviceId: SEED.topupnetServiceId, calculationType: "PERCENTAGE", percentage: "1.5", minimumFeeEGP: "1.00", isActive: false })
+        .expect(201);
+
+    // Even a rule that already exists cannot take a percentage on a utility.
+    const inserted = await testPool.query(
+        "INSERT INTO fee_rule (service_id, calculation_type, percentage, is_active) VALUES ($1, 'PERCENTAGE', 1.5, FALSE) RETURNING rule_id",
+        [SEED.aquacoServiceId]
+    );
+    await request(app)
+        .patch(`/admin/fee-rules/${inserted.rows[0].rule_id}`)
+        .set(authHeader(admin))
+        .send({ percentage: "2.0" })
+        .expect(400);
+
+    // Keep the shared test database clean for the other suites.
+    await testPool.query("DELETE FROM fee_rule WHERE service_id = $1 AND calculation_type = 'PERCENTAGE' AND is_active = FALSE AND rule_id <> '40000000-0000-4000-8000-000000000003'", [SEED.topupnetServiceId]);
+    await testPool.query("DELETE FROM fee_rule WHERE rule_id = $1", [inserted.rows[0].rule_id]);
+});

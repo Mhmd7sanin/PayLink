@@ -52,8 +52,29 @@ after(async () => {
     if (testPool) await testPool.end();
 });
 
+// requireAuth now checks the token's account exists and is active, so the
+// tokens below point at real rows created after each reset.
+const STATUS_ACCOUNT_IDS = {
+    CUSTOMER: "11111111-1111-4111-8111-111111111101",
+    AGENT: "11111111-1111-4111-8111-111111111102",
+    SUPPORT_EMPLOYEE: "11111111-1111-4111-8111-111111111103",
+    ADMIN: "11111111-1111-4111-8111-111111111104"
+};
+
 beforeEach(async () => {
     await resetTestDb(testPool);
+    let n = 0;
+    for (const [role, accountId] of Object.entries(STATUS_ACCOUNT_IDS)) {
+        n += 1;
+        const user = await testPool.query(
+            "INSERT INTO app_user (full_name, phone) VALUES ($1, $2) RETURNING user_id",
+            [`Status ${role}`, `01199999${String(n).padStart(3, "0")}`]
+        );
+        await testPool.query(
+            "INSERT INTO account (account_id, user_id, role) VALUES ($1, $2, $3)",
+            [accountId, user.rows[0].user_id, role]
+        );
+    }
 });
 
 function rabbitMqUrl(vhost) {
@@ -150,7 +171,7 @@ async function startTestWorker() {
 }
 
 function authorizationHeader(role) {
-    const token = signToken({ accountId: "11111111-1111-4111-8111-111111111111", role });
+    const token = signToken({ accountId: STATUS_ACCOUNT_IDS[role], role });
     return { Authorization: `Bearer ${token}` };
 }
 

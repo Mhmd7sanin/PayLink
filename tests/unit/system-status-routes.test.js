@@ -40,8 +40,13 @@ const DEGRADED_STATUS = {
     rabbitmq: { status: "DOWN", queues: [] }
 };
 
-// Real tokens from the accounts module; requireAuth trusts the signed
-// role claim, so no database account needs to exist for these tests.
+// requireAuth also verifies the account in the database; this unit suite has
+// none, so that single check is stubbed (its real behaviour is covered by the
+// accounts integration tests).
+const usersService = require("../../src/modules/accounts/users/users.service");
+usersService.assertAccountActive = async () => ({});
+
+// Real tokens from the accounts module for the signed role claim.
 function tokenForRole(role) {
     return signToken({ accountId: "11111111-1111-4111-8111-111111111111", role });
 }

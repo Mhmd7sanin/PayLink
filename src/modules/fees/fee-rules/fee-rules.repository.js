@@ -49,6 +49,26 @@ async function findFeeRuleById(ruleId, client, { lock = false } = {}) {
     return result.rows[0] || null;
 }
 
+// Inserts one fee rule and returns the row (API-named input fields).
+async function insertFeeRule(client, {
+    serviceId,
+    calculationType,
+    fixedAmountEGP = null,
+    percentage = null,
+    minimumFeeEGP = null,
+    effectiveFrom = null,
+    isActive = true
+}) {
+    const result = await db(client).query(
+        `INSERT INTO fee_rule
+             (service_id, calculation_type, fixed_amount, percentage, minimum_fee, effective_from, is_active)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING ${FEE_RULE_COLUMNS}`,
+        [serviceId, calculationType, fixedAmountEGP, percentage, minimumFeeEGP, effectiveFrom, isActive]
+    );
+    return result.rows[0];
+}
+
 // Updates only the provided fee-rule fields and returns the row. Patch keys
 // use API naming (fixedAmountEGP, percentage, minimumFeeEGP, isActive);
 // null values clear the column.
@@ -85,5 +105,6 @@ module.exports = {
     findEffectiveFeeRuleByServiceId,
     findAllFeeRules,
     findFeeRuleById,
+    insertFeeRule,
     updateFeeRule
 };

@@ -621,3 +621,85 @@ test("concurrent duplicate submissions (same explicit or derived submissionId) c
     assert.equal(await countRows("settlement_batch"), 2);
     assert.equal(await countRows("reconciliation_report"), 2);
 });
+
+test("reconciliation access matrix: agents view, support resolves and reopens a discrepancy, customers cannot", async () => {
+    const admin = await registerUser("ADMIN");
+    const support = await registerUser("SUPPORT_EMPLOYEE");
+    const agent = await registerUser("AGENT");
+    const customer = await registerUser("CUSTOMER");
+
+    // A settlement entry for an unknown payment creates an OPEN discrepancy.
+    const submitted = await request(app)
+        .post("/reconciliation/settlements")
+        .set(authHeader(support))
+        .send({
+            billerId: ELECTROCO.billerId,
+            settlementDate: SETTLEMENT_DATE,
+            entries: [{ paymentReference: "PAY-20261210-999999", billerReference: "EC-999999", amountEGP: "10.00", paymentResult: "PAID" }]
+        })
+        .expect(201);
+    const reportId = submitted.body.reportId;
+    const discrepancyId = submitted.body.discrepancies[0].discrepancyId;
+    assert.equal(submitted.body.discrepancies[0].status, "OPEN");
+
+    // Agents, support and admin can view reports and batches; customers cannot.
+    for (const who of [agent, support, admin]) {
+        const report = await request(app).get(`/reconciliation/reports/${reportId}`).set(authHeader(who)).expect(200);
+        assert.equal(report.body.reportId, reportId);
+        await request(app).get("/admin/reconciliation/batches").set(authHeader(who)).expect(200);
+    }
+    await request(app).get(`/reconciliation/reports/${reportId}`).set(authHeader(customer)).expect(403);
+    await request(app).get(`/reconciliation/reports/${reportId}`).expect(401);
+
+    // Only support/admin resolve: the agent is forbidden.
+    await request(app)
+        .patch(`/reconciliation/discrepancies/${discrepancyId}`)
+        .set(authHeader(agent))
+        .send({ resolution: "RESOLVED" })
+        .expect(403);
+
+    // Invalid resolution and unknown id are rejected.
+    await request(app)
+        .patch(`/reconciliation/discrepancies/${discrepancyId}`)
+        .set(authHeader(support))
+        .send({ resolution: "DONE" })
+        .expect(400);
+    await request(app)
+        .patch("/reconciliation/discrepancies/99999999-9999-4999-8999-999999999999")
+        .set(authHeader(support))
+        .send({ resolution: "RESOLVED" })
+        .expect(404);
+
+    // Support closes it: status + note + who/when persisted, audit written.
+    const resolved = await request(app)
+        .patch(`/reconciliation/discrepancies/${discrepancyId}`)
+        .set(authHeader(support))
+        .send({ resolution: "RESOLVED", note: "Unknown reference confirmed as a biller typo" })
+        .expect(200);
+    assert.equal(resolved.body.status, "RESOLVED");
+    assert.equal(resolved.body.resolutionNote, "Unknown reference confirmed as a biller typo");
+    assert.ok(resolved.body.resolvedAt);
+    assert.equal(resolved.body.resolvedByAccountId, support.account.accountId);
+
+    const row = await testPool.query(
+        "SELECT status, resolved_by, resolved_at, resolution_note FROM reconciliation_discrepancy WHERE discrepancy_id = $1",
+        [discrepancyId]
+    );
+    assert.equal(row.rows[0].status, "RESOLVED");
+    assert.equal(row.rows[0].resolved_by, support.account.accountId);
+    assert.ok(row.rows[0].resolved_at);
+    const audit = await testPool.query(
+        "SELECT count(*)::int AS n FROM audit_log WHERE action = 'RECONCILIATION_DISCREPANCY_CLOSED' AND target_id = $1",
+        [discrepancyId]
+    );
+    assert.equal(audit.rows[0].n, 1);
+
+    // And it can be reopened, which clears the resolution trail.
+    const reopened = await request(app)
+        .patch(`/reconciliation/discrepancies/${discrepancyId}`)
+        .set(authHeader(admin))
+        .send({ resolution: "OPEN", note: "needs a second look" })
+        .expect(200);
+    assert.equal(reopened.body.status, "OPEN");
+    assert.equal(reopened.body.resolvedAt, null);
+});

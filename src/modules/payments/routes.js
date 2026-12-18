@@ -27,6 +27,16 @@ function sendPayResult(res, result) {
 function createPaymentsRouter(deps = {}) {
     const router = express.Router();
 
+    // GET /payable-services — services that are ready to be paid (adapter +
+    // fee rule + active catalog rows), so the Pay page lists only those.
+    router.get(
+        "/payable-services",
+        requireAuth("CUSTOMER", "AGENT"),
+        route(async (req, res) => {
+            res.json(await service.listPayableServices(deps));
+        })
+    );
+
     // POST /inquiries — bill inquiry with amount, fee and total.
     router.post(
         "/inquiries",

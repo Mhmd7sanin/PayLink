@@ -458,38 +458,30 @@ test("customer payment advisory lock acquires inside a transaction", async () =>
     }
 });
 
-test("fraud blocked account: 422 ACCOUNT_BLOCKED, rejection persisted, no hold, policy id stored", async () => {
+test("blocked account: 403 ACCOUNT_BLOCKED at the door, no payment or hold, and unblocking restores access", async () => {
     const customer = await fundedCustomer("1000.00");
     const accountId = customer.account.accountId;
+    const admin = await register("ADMIN");
+    const inquiry = await electroInquiry(customer);
     await testPool.query("UPDATE account SET account_status = 'BLOCKED' WHERE account_id = $1", [accountId]);
 
-    const inquiry = await electroInquiry(customer);
-    const payment = await payRequest(customer, inquiry.inquiryId).expect(422);
-
+    // Even a token issued before the block is refused on the next request.
+    const payment = await payRequest(customer, inquiry.inquiryId).expect(403);
     assert.equal(payment.body.error.code, "ACCOUNT_BLOCKED");
+    assert.match(payment.body.error.message, /support/i);
 
-    const rows = await paymentsFor(accountId);
-    assert.equal(rows.length, 1);
-    assert.equal(rows[0].status, "REJECTED");
-    assert.equal(rows[0].limit_policy_id, SEEDED_POLICY_ID);
-
-    const events = await testPool.query(
-        "SELECT new_status FROM payment_event WHERE payment_id = $1 ORDER BY occurred_at, " +
-        "CASE new_status WHEN 'INITIATED' THEN 0 WHEN 'FUNDS_HELD' THEN 1 " +
-        "WHEN 'SENT_TO_BILLER' THEN 2 WHEN 'UNKNOWN' THEN 3 WHEN 'COMPLETED' THEN 4 " +
-        "WHEN 'FAILED' THEN 4 WHEN 'REJECTED' THEN 4 WHEN 'REFUNDED' THEN 5 ELSE 6 END, event_id",
-        [rows[0].payment_id]
-    );
-    assert.deepEqual(events.rows.map((r) => r.new_status), ["INITIATED", "REJECTED"]);
-
-    const audit = await testPool.query(
-        "SELECT count(*)::int AS n FROM audit_log WHERE payment_id = $1 AND action = 'PAYMENT_REJECTED'",
-        [rows[0].payment_id]
-    );
-    assert.equal(audit.rows[0].n, 1);
-
+    assert.equal((await paymentsFor(accountId)).length, 0, "nothing persisted while blocked");
     const holds = await testPool.query("SELECT count(*)::int AS n FROM ledger_entry WHERE entry_type = 'HOLD'");
     assert.equal(holds.rows[0].n, 0);
+
+    // Unblocked by support, the same session can pay again.
+    await request(app)
+        .post(`/accounts/${accountId}/unblock`)
+        .set(auth(admin))
+        .send({})
+        .expect(200);
+    const retry = await payRequest(customer, inquiry.inquiryId).expect(201);
+    assert.equal(retry.body.status, "COMPLETED");
 });
 
 test("fraud single-payment minimum and maximum rejections are persisted", async () => {
@@ -619,4 +611,90 @@ test("concurrent attempts from one customer cannot bypass velocity limits", asyn
     const balance = await request(app).get("/wallets/me/balance").set(auth(customer)).expect(200);
     assert.equal(balance.body.availableEGP, "98237.50"); // 100000 - 5 * 352.50
     assert.equal(balance.body.heldEGP, "0.00");
+});
+
+test("a service under a biller with no deployed adapter fails clearly with 502 BILLER_NOT_CONFIGURED", async () => {
+    const admin = await register("ADMIN");
+    const customer = await fundedCustomer("1000.00");
+
+    // Catalog rows exist (admin console can add them), but no adapter is
+    // registered for the code: a configuration gap, never a generic 500.
+    const code = `NOADAPTER${String(Date.now()).slice(-6)}`;
+    const biller = await request(app)
+        .post("/billers")
+        .set(auth(admin))
+        .send({ billerCode: code, name: "No Adapter Biller" })
+        .expect(201);
+    const service = await request(app)
+        .post("/services")
+        .set(auth(admin))
+        .send({ billerId: biller.body.billerId, name: "Unpayable service", category: "WATER" })
+        .expect(201);
+
+    try {
+        const inquiry = await request(app)
+            .post("/inquiries")
+            .set(auth(customer))
+            .send({ serviceId: service.body.serviceId, input: {} });
+
+        assert.equal(inquiry.status, 502);
+        assert.equal(inquiry.body.error.code, "BILLER_NOT_CONFIGURED");
+        assert.match(inquiry.body.error.message, /integrations/);
+    } finally {
+        // Catalog rows persist between runs: remove what this test created.
+        await testPool.query("DELETE FROM biller WHERE biller_id = $1", [biller.body.billerId]);
+    }
+});
+
+test("payable services list only fully configured services (adapter + fee rule)", async () => {
+    const customer = await fundedCustomer("1000.00");
+    const admin = await register("ADMIN");
+    const ELECTRO_BILLER_ID = "10000000-0000-4000-8000-000000000001";
+    const stamp = String(Date.now()).slice(-6);
+
+    const initial = await request(app).get("/payable-services").set(auth(customer)).expect(200);
+    assert.ok(initial.body.some((s) => s.billerCode === "ELECTROCO" && Array.isArray(s.inputFields)));
+
+    // A new service under a biller with an adapter, but with no fee rule: hidden.
+    const service = await request(app)
+        .post("/services")
+        .set(auth(admin))
+        .send({ billerId: ELECTRO_BILLER_ID, name: `Payable check ${stamp}`, category: "ELECTRICITY" })
+        .expect(201);
+    let list = await request(app).get("/payable-services").set(auth(customer)).expect(200);
+    assert.equal(list.body.some((s) => s.serviceId === service.body.serviceId), false);
+
+    // Give it an effective fee rule: it becomes payable.
+    await request(app)
+        .post("/admin/fee-rules")
+        .set(auth(admin))
+        .send({ serviceId: service.body.serviceId, calculationType: "FIXED", fixedAmountEGP: "2.50" })
+        .expect(201);
+    list = await request(app).get("/payable-services").set(auth(customer)).expect(200);
+    assert.equal(list.body.some((s) => s.serviceId === service.body.serviceId), true);
+
+    // A biller with no deployed adapter is never payable, even with a fee rule.
+    const biller = await request(app)
+        .post("/billers")
+        .set(auth(admin))
+        .send({ billerCode: `NOADP${stamp}`, name: "No Adapter Again" })
+        .expect(201);
+    const orphan = await request(app)
+        .post("/services")
+        .set(auth(admin))
+        .send({ billerId: biller.body.billerId, name: `Orphan ${stamp}`, category: "WATER" })
+        .expect(201);
+    await request(app)
+        .post("/admin/fee-rules")
+        .set(auth(admin))
+        .send({ serviceId: orphan.body.serviceId, calculationType: "FIXED", fixedAmountEGP: "1.00" })
+        .expect(201);
+    list = await request(app).get("/payable-services").set(auth(customer)).expect(200);
+    assert.equal(list.body.some((s) => s.serviceId === orphan.body.serviceId), false);
+
+    await request(app).get("/payable-services").expect(401);
+
+    // Catalog rows persist between runs: remove what this test created.
+    await testPool.query("DELETE FROM service WHERE service_id = $1", [service.body.serviceId]);
+    await testPool.query("DELETE FROM biller WHERE biller_id = $1", [biller.body.billerId]);
 });

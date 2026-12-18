@@ -433,30 +433,38 @@ components:
           example: settlement-electroco-2026-12-10
         reportDate: { type: string, format: date }
         status: { type: string, example: GENERATED }
+        generatedAt:
+          anyOf: [{ type: string, format: date-time }, { type: 'null' }]
         discrepancies:
           type: array
-          items:
-            type: object
-            required: [discrepancyId, discrepancyType, status]
-            properties:
-              discrepancyId: { $ref: '#/components/schemas/Uuid' }
-              paymentId:
-                anyOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
-              settlementEntryId:
-                anyOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
-              paymentReference:
-                anyOf: [{ type: string }, { type: 'null' }]
-                description: Referenced payment (from the payment when known, else from the settlement entry).
-                example: PAY-20261210-000001
-              billerReference:
-                anyOf: [{ type: string }, { type: 'null' }]
-              discrepancyType: { type: string, example: PAID_AT_BILLER_MARKED_FAILED }
-              expectedAmountEGP:
-                anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
-              actualAmountEGP:
-                anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
-              reason: { type: string, nullable: true }
-              status: { type: string, example: OPEN }
+          items: { $ref: '#/components/schemas/ReconciliationDiscrepancy' }
+    ReconciliationDiscrepancy:
+      type: object
+      required: [discrepancyId, discrepancyType, status]
+      properties:
+        discrepancyId: { $ref: '#/components/schemas/Uuid' }
+        paymentId:
+          anyOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
+        settlementEntryId:
+          anyOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
+        paymentReference:
+          anyOf: [{ type: string }, { type: 'null' }]
+          description: Referenced payment (from the payment when known, else from the settlement entry).
+          example: PAY-20261210-000001
+        billerReference:
+          anyOf: [{ type: string }, { type: 'null' }]
+        discrepancyType: { type: string, example: PAID_AT_BILLER_MARKED_FAILED }
+        expectedAmountEGP:
+          anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+        actualAmountEGP:
+          anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+        reason: { type: string, nullable: true }
+        status: { type: string, enum: [OPEN, RESOLVED, IGNORED], example: OPEN }
+        resolutionNote: { type: string, nullable: true }
+        resolvedByAccountId:
+          anyOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
+        resolvedAt:
+          anyOf: [{ type: string, format: date-time }, { type: 'null' }]
     DailyBillerSummary:
       type: object
       required: [reportDate, billers, totals]
@@ -643,6 +651,11 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AuthResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: ACCOUNT_BLOCKED — the account is blocked; contact customer support
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /customers/by-phone/{phone}:
     get:
       tags: [Accounts and Wallet]
@@ -954,6 +967,37 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /payable-services:
+    get:
+      tags: [Payments]
+      operationId: listPayableServices
+      summary: Services that can be paid right now (deployed adapter + active fee rule)
+      description: >
+        The Pay page lists only these: active catalog rows whose biller has an
+        integration adapter and whose service has an active fee rule effective
+        now. A service missing either is hidden instead of failing later.
+      responses:
+        '200':
+          description: Payable services with their input fields
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [serviceId, billerId, billerCode, billerName, serviceName, category]
+                  properties:
+                    serviceId: { $ref: '#/components/schemas/Uuid' }
+                    billerId: { $ref: '#/components/schemas/Uuid' }
+                    billerCode: { type: string, example: ELECTROCO }
+                    billerName: { type: string, example: ElectroCo }
+                    serviceName: { type: string, example: Electricity bills }
+                    category: { type: string, example: ELECTRICITY }
+                    inputFields:
+                      type: array
+                      items: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /inquiries:
     post:
       tags: [Payments]
@@ -1086,6 +1130,34 @@ paths:
                 items: { $ref: '#/components/schemas/FeeRule' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Administration]
+      operationId: createFeeRule
+      summary: Admin — create a fee rule (a new service has none until this is called)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [serviceId, calculationType]
+              properties:
+                serviceId: { $ref: '#/components/schemas/Uuid' }
+                calculationType: { type: string, enum: [FIXED, PERCENTAGE] }
+                fixedAmountEGP: { $ref: '#/components/schemas/Money' }
+                percentage: { type: string, example: "1.5" }
+                minimumFeeEGP: { $ref: '#/components/schemas/Money' }
+                effectiveFrom: { type: string, format: date-time }
+                isActive: { type: boolean, default: true }
+      responses:
+        '201':
+          description: The created fee rule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FeeRule' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /admin/fee-rules/{ruleId}:
     patch:
       tags: [Administration]
@@ -1245,7 +1317,7 @@ paths:
     get:
       tags: [Reconciliation]
       operationId: getReconciliationReport
-      summary: Support/admin — view a reconciliation report and its flagged differences
+      summary: Agent/support/admin — view a reconciliation report and its flagged differences
       parameters: [{ $ref: '#/components/parameters/ReportId' }]
       responses:
         '200':
@@ -1253,6 +1325,39 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ReconciliationReport' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /reconciliation/discrepancies/{discrepancyId}:
+    patch:
+      tags: [Reconciliation]
+      operationId: resolveReconciliationDiscrepancy
+      summary: Support/admin — close (RESOLVED/IGNORED) or reopen (OPEN) one flagged difference
+      description: >
+        Records who closed it, when and why (note), and writes an audit row.
+        Reopening clears the resolution trail. Agents can view reports but
+        not change them.
+      parameters:
+        - name: discrepancyId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Uuid' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resolution]
+              properties:
+                resolution: { type: string, enum: [OPEN, RESOLVED, IGNORED] }
+                note: { type: string, example: "Biller typo confirmed with the settlement file" }
+      responses:
+        '200':
+          description: The updated discrepancy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReconciliationDiscrepancy' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
   /admin/reports/daily-summary:
@@ -1274,6 +1379,40 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /admin/accounts:
+    post:
+      tags: [Administration]
+      operationId: adminCreateAccount
+      summary: Staff onboarding — support creates customers/agents, admin also support
+      description: >
+        Creates the account with the same rules as registration (unique phone,
+        wallet for customer/agent, BASIC or VERIFIED customer profile) and
+        writes an ACCOUNT_CREATED_BY_STAFF audit row. Admin accounts are never
+        created this way (403).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fullName, phone, password, role]
+              properties:
+                fullName: { type: string, example: Mona Support }
+                phone: { type: string, example: "01000000104" }
+                password: { type: string, format: password, minLength: 8 }
+                role: { $ref: '#/components/schemas/Role' }
+                verificationLevel:
+                  allOf: [{ $ref: '#/components/schemas/VerificationLevel' }]
+                  description: Customers only; defaults to BASIC.
+      responses:
+        '201':
+          description: The created account (never a password)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /admin/customers:
     get:
       tags: [Administration]
@@ -1386,7 +1525,7 @@ paths:
     get:
       tags: [Administration]
       operationId: adminListSettlementBatches
-      summary: Support/admin — settlement batches with report links (Admin Console)
+      summary: Agent/support/admin — settlement batches with report links
       responses:
         '200':
           description: Settlement batches, newest first

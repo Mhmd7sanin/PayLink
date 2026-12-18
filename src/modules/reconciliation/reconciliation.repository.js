@@ -162,6 +162,7 @@ async function findDiscrepanciesByReport(reportId, client) {
         `SELECT d.discrepancy_id, d.payment_id, d.settlement_entry_id, d.discrepancy_type,
                 d.expected_amount::text AS expected_amount,
                 d.actual_amount::text AS actual_amount, d.reason, d.status,
+                d.resolved_by, d.resolved_at, d.resolution_note,
                 COALESCE(p.payment_reference, se.payment_reference) AS payment_reference,
                 se.biller_reference AS biller_reference
          FROM reconciliation_discrepancy d
@@ -171,6 +172,37 @@ async function findDiscrepanciesByReport(reportId, client) {
         [reportId]
     );
     return result.rows;
+}
+
+// Loads one discrepancy row (any status) by id.
+async function findDiscrepancyById(discrepancyId, client) {
+    const result = await db(client).query(
+        `SELECT discrepancy_id, report_id, payment_id, settlement_entry_id, discrepancy_type,
+                expected_amount::text AS expected_amount, actual_amount::text AS actual_amount,
+                reason, status, resolved_by, resolved_at, resolution_note
+         FROM reconciliation_discrepancy
+         WHERE discrepancy_id = $1`,
+        [discrepancyId]
+    );
+    return result.rows[0] || null;
+}
+
+// Sets a discrepancy's status (and its resolution trail). Reopening clears
+// the resolution fields; closing stamps who/when/why.
+async function updateDiscrepancyResolution(client, discrepancyId, { status, note = null, resolvedBy = null }) {
+    const result = await db(client).query(
+        `UPDATE reconciliation_discrepancy
+         SET status = $2,
+             resolution_note = $3,
+             resolved_by = $4::uuid,
+             resolved_at = CASE WHEN $2 = 'OPEN' THEN NULL ELSE now() END
+         WHERE discrepancy_id = $1
+         RETURNING discrepancy_id, report_id, payment_id, settlement_entry_id, discrepancy_type,
+                   expected_amount::text AS expected_amount, actual_amount::text AS actual_amount,
+                   reason, status, resolved_by, resolved_at, resolution_note`,
+        [discrepancyId, status, note, resolvedBy]
+    );
+    return result.rows[0];
 }
 
 // Lists settlement batches newest first with their report id and discrepancy
@@ -229,6 +261,8 @@ module.exports = {
     insertDiscrepancy,
     findReportById,
     findDiscrepanciesByReport,
+    findDiscrepancyById,
+    updateDiscrepancyResolution,
     listSettlementBatches,
     findDailySummaryRows
 };

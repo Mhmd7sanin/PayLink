@@ -30,7 +30,10 @@ function toDiscrepancyDto(row) {
         expectedAmountEGP: moneyOrNull(row.expected_amount),
         actualAmountEGP: moneyOrNull(row.actual_amount),
         reason: row.reason || null,
-        status: row.status
+        status: row.status,
+        resolutionNote: row.resolution_note || null,
+        resolvedByAccountId: row.resolved_by || null,
+        resolvedAt: row.resolved_at ? new Date(row.resolved_at).toISOString() : null
     };
 }
 
@@ -43,6 +46,7 @@ function toReportDto(reportRow, discrepancyRows, submissionId) {
         submissionId: reportRow.submission_id ?? submissionId ?? null,
         reportDate: formatDate(reportRow.report_date),
         status: reportRow.status,
+        generatedAt: reportRow.generated_at ? new Date(reportRow.generated_at).toISOString() : null,
         discrepancies: (discrepancyRows || []).map(toDiscrepancyDto)
     };
 }

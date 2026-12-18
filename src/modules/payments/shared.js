@@ -25,7 +25,19 @@ async function getServiceAdapter(resolved, deps) {
         return deps.adapters[resolved.billerCode];
     }
     const { getAdapter } = require("../integrations");
-    return getAdapter(resolved.billerCode);
+    try {
+        return getAdapter(resolved.billerCode);
+    } catch {
+        // Catalog rows without a deployed adapter are a configuration gap,
+        // not an internal error: hard case #8 says a new biller is added in
+        // the integrations layer, never by changing payments.
+        throw paymentsError(
+            502,
+            "BILLER_NOT_CONFIGURED",
+            `No integration adapter is deployed for biller ${resolved.billerCode}. ` +
+            "A developer must add it in src/modules/integrations/ before customers can pay this biller."
+        );
+    }
 }
 
 // Derives biller code for a service via Catalog public reads (DTOs are

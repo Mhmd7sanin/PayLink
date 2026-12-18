@@ -24,6 +24,6 @@
 
 **Daily summary:** `paymentCount` = payments created that day; `totalFeesEGP` = fees of `COMPLETED` payments only; `totalCommissionsEGP` = commission rows of that day’s payments; `failureCount` = `FAILED` + `REFUNDED` that day.
 
-**API:** `POST /reconciliation/settlements`, `GET /reconciliation/reports/{reportId}` (SUPPORT_EMPLOYEE/ADMIN), `GET /admin/reports/daily-summary` (ADMIN), `GET /admin/reconciliation/batches` (SUPPORT_EMPLOYEE/ADMIN).
+**API:** `POST /reconciliation/settlements` (SUPPORT_EMPLOYEE/ADMIN), `GET /reconciliation/reports/{reportId}` and `GET /admin/reconciliation/batches` (AGENT/SUPPORT_EMPLOYEE/ADMIN - agents read, they never change), `PATCH /reconciliation/discrepancies/{discrepancyId}` (SUPPORT_EMPLOYEE/ADMIN: close RESOLVED/IGNORED or reopen, audited), `GET /admin/reports/daily-summary` (ADMIN). Roles live in `access.js`.
 
 **Tests:** `tests/unit/reconciliation-comparator.test.js` (incl. Hard Case #7), `tests/unit/reconciliation-worker.test.js` (incl. submissionId preservation/stamping), `tests/integration/reconciliation.test.js` (incl. repeated-API, concurrent-duplicate, and distinct-id idempotency), `tests/integration/reconciliation-rabbitmq.test.js` (real RabbitMQ producer→worker→DB, self-skips when no broker is reachable), `tests/hard-cases/07-settlement-paid-at-biller-marked-failed.test.js`.

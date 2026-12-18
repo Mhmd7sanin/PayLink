@@ -31,6 +31,15 @@ function createFeesRouter() {
     );
 
     // PATCH /admin/fee-rules/:ruleId — ADMIN only: updates a fee rule (audited).
+    // POST /admin/fee-rules — ADMIN only: creates a rule (e.g. for a new service).
+    router.post(
+        "/admin/fee-rules",
+        requireAuth("ADMIN"),
+        route(async (req, res) => {
+            res.status(201).json(await feeRulesService.createFeeRule(req.auth.accountId, req.body || {}));
+        })
+    );
+
     router.patch(
         "/admin/fee-rules/:ruleId",
         requireAuth("ADMIN"),

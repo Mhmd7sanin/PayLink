@@ -15,6 +15,7 @@ module.exports = {
     getReport: reconciliationService.getReport,
     getDailySummary: reconciliationService.getDailySummary,
     listSettlementBatches: reconciliationService.listSettlementBatches,
+    resolveDiscrepancy: reconciliationService.resolveDiscrepancy,
     ...events,
     publishSettlementSubmitted: publisher.publishSettlementSubmitted,
     closePublisher: publisher.closePublisher,

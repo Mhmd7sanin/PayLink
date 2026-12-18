@@ -1,6 +1,7 @@
 const repository = require("./reconciliation.repository");
 const { comparePayments, isSuccessfulPaymentResult } = require("./comparator");
-const { toReportDto, toBatchSummaryDto, toDailySummaryDto } = require("./dto");
+const { toReportDto, toBatchSummaryDto, toDailySummaryDto, toDiscrepancyDto } = require("./dto");
+const { DISCREPANCY_STATUSES } = require("./access");
 const { HttpError, writeAudit, withTransaction } = require("../accounts");
 const { parseEGP, formatEGP } = require("../../domain/money");
 const { resolveSubmissionId } = require("./submission-id");
@@ -318,6 +319,44 @@ async function getReport(reportId) {
     return toReportDto(report, discrepancyRows);
 }
 
+// Closes (RESOLVED/IGNORED) or reopens (OPEN) one discrepancy, keeping the
+// who/when/why trail and an audit row. Support/admin work; agents only view.
+async function resolveDiscrepancy(discrepancyId, { resolution, note } = {}, { actorAccountId = null } = {}) {
+    requireUuid(discrepancyId, "discrepancyId");
+    if (!DISCREPANCY_STATUSES.includes(resolution)) {
+        throw new HttpError(
+            400,
+            "VALIDATION_ERROR",
+            `resolution must be one of: ${DISCREPANCY_STATUSES.join(", ")}`
+        );
+    }
+
+    const existing = await repository.findDiscrepancyById(discrepancyId);
+    if (!existing) {
+        throw new HttpError(404, "DISCREPANCY_NOT_FOUND", "Reconciliation discrepancy not found");
+    }
+
+    const resolved = await withTransaction(async (client) => {
+        const row = await repository.updateDiscrepancyResolution(client, discrepancyId, {
+            status: resolution,
+            note: note || null,
+            // Reopening clears the trail; only a close records the resolver.
+            resolvedBy: resolution === "OPEN" ? null : actorAccountId
+        });
+        await writeAudit(client, {
+            actorAccountId,
+            action: resolution === "OPEN" ? "RECONCILIATION_DISCREPANCY_REOPENED" : "RECONCILIATION_DISCREPANCY_CLOSED",
+            targetType: "ReconciliationDiscrepancy",
+            targetId: discrepancyId,
+            reason: note || `Marked ${resolution}`,
+            details: JSON.stringify({ resolution, reportId: existing.report_id, discrepancyType: existing.discrepancy_type })
+        });
+        return row;
+    });
+
+    return toDiscrepancyDto(resolved);
+}
+
 // Returns per-biller totals for one date (defaults to today, UTC).
 async function getDailySummary(date) {
     const reportDate = date === undefined || date === null || date === ""
@@ -333,4 +372,4 @@ async function listSettlementBatches() {
     return rows.map(toBatchSummaryDto);
 }
 
-module.exports = { submitSettlement, getReport, getDailySummary, listSettlementBatches };
+module.exports = { submitSettlement, getReport, getDailySummary, listSettlementBatches, resolveDiscrepancy };

@@ -18,6 +18,7 @@ module.exports = {
     getFeeQuote: feeQuotesService.getFeeQuote,
     listFeeRules: feeRulesService.listFeeRules,
     updateFeeRule: feeRulesService.updateFeeRule,
+    hasEffectiveFeeRule: feeRulesService.hasEffectiveFeeRule,
     getActivePaymentLimitPolicy: paymentLimitsService.getActivePaymentLimitPolicy,
     updatePaymentLimitPolicy: paymentLimitsService.updatePaymentLimitPolicy,
     createPromotion: promotionsService.createPromotion
