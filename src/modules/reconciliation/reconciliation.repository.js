@@ -92,6 +92,18 @@ async function insertSettlementEntry(client, {
 // the biller (via service) created on the settlement date, plus any payment
 // explicitly referenced by a settlement entry (so a referenced payment is
 // judged on its merits instead of a blanket PAYMENT_NOT_FOUND). Read-only.
+//
+// Biller settlement files may arrive as several incremental batches for the
+// same biller and date (the mock simulator sends only the payments recorded
+// since its previous file). A date-scoped payment that already has a
+// settlement entry in an earlier PROCESSED batch for the same biller and
+// settlement date was settled by that batch, so it is excluded here instead
+// of being re-flagged MISSING_SETTLEMENT_ENTRY by every later batch. The
+// exclusion is scoped to the same biller + date only, and never applies to
+// the referenced branch: a payment explicitly referenced by the current
+// batch is always returned and judged on its merits. (The current batch is
+// inserted as RECEIVED before this query and has no entries yet, so it can
+// never exclude its own payments.)
 async function findPaymentsForReconciliation({ billerId, settlementDate, paymentReferences }, client) {
     const result = await db(client).query(
         `SELECT p.payment_id, p.payment_reference, p.biller_reference,
@@ -101,7 +113,17 @@ async function findPaymentsForReconciliation({ billerId, settlementDate, payment
          JOIN service s ON s.service_id = p.service_id
          WHERE (s.biller_id = $1
                 AND p.created_at >= $2::date
-                AND p.created_at < $2::date + INTERVAL '1 day')
+                AND p.created_at < $2::date + INTERVAL '1 day'
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM settlement_entry prior_entry
+                    JOIN settlement_batch prior_batch
+                      ON prior_batch.batch_id = prior_entry.batch_id
+                    WHERE prior_batch.biller_id = $1
+                      AND prior_batch.settlement_date = $2::date
+                      AND prior_batch.status = 'PROCESSED'
+                      AND prior_entry.payment_reference = p.payment_reference
+                ))
             OR p.payment_reference = ANY($3::text[])
          ORDER BY p.created_at ASC, p.payment_reference ASC`,
         [billerId, settlementDate, paymentReferences]

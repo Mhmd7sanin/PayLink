@@ -105,6 +105,19 @@ async function countRows(table) {
     return result.rows[0].count;
 }
 
+async function submitEntries(admin, entries, { billerId = ELECTROCO.billerId, settlementDate = SETTLEMENT_DATE } = {}) {
+    const response = await request(app)
+        .post("/reconciliation/settlements")
+        .set(authHeader(admin))
+        .send({ billerId, settlementDate, entries })
+        .expect(201);
+    return response.body;
+}
+
+function entryFor(paymentReference, billerReference, amountEGP = "350.00", extra = {}) {
+    return { paymentReference, billerReference, amountEGP, paymentResult: "PAID", ...extra };
+}
+
 test("POST /reconciliation/settlements matches a payment and persists batch, entry, report and audit", async () => {
     const admin = await registerUser("ADMIN");
     const customer = await registerUser("CUSTOMER");
@@ -708,4 +721,247 @@ test("reconciliation access matrix: agents view, support resolves and reopens a 
         .expect(200);
     assert.equal(reopened.body.status, "OPEN");
     assert.equal(reopened.body.resolvedAt, null);
+});
+
+// --- Incremental settlement batches: biller mocks send only the payments
+// recorded since their previous file (every N successes), so a later batch
+// for the same biller/date must not re-flag payments an earlier PROCESSED
+// batch already settled. Genuinely missing payments are still flagged.
+
+test("incremental batches same day: payments matched in the first batch are not re-flagged MISSING in the second", async () => {
+    const admin = await registerUser("ADMIN");
+    const customer = await registerUser("CUSTOMER");
+
+    const firstRefs = ["PAY-20261210-200001", "PAY-20261210-200002", "PAY-20261210-200003"];
+    for (const [index, ref] of firstRefs.entries()) {
+        await insertPayment({
+            paymentReference: ref,
+            billerReference: `EC-20000${index + 1}`,
+            createdAt: `2026-12-10T0${index + 1}:00:00Z`,
+            customer
+        });
+    }
+    const first = await submitEntries(admin, firstRefs.map((ref, i) => entryFor(ref, `EC-20000${i + 1}`)));
+    assert.deepEqual(first.discrepancies, []);
+
+    const secondRefs = ["PAY-20261210-200004", "PAY-20261210-200005", "PAY-20261210-200006"];
+    for (const [index, ref] of secondRefs.entries()) {
+        await insertPayment({
+            paymentReference: ref,
+            billerReference: `EC-20000${index + 4}`,
+            createdAt: `2026-12-10T1${index}:00:00Z`,
+            customer
+        });
+    }
+    const second = await submitEntries(admin, secondRefs.map((ref, i) => entryFor(ref, `EC-20000${i + 4}`)));
+
+    assert.deepEqual(second.discrepancies, []);
+    assert.equal(await countRows("reconciliation_discrepancy"), 0);
+    const matched = await testPool.query(
+        "SELECT COUNT(*)::int AS count FROM settlement_entry WHERE match_status = 'MATCHED'"
+    );
+    assert.equal(matched.rows[0].count, 6);
+});
+
+test("seed clean-batch payment is not flagged missing in a later incremental batch for the same biller/date", async () => {
+    const admin = await registerUser("ADMIN");
+    const customer = await registerUser("CUSTOMER");
+
+    await insertPayment({
+        paymentReference: "PAY-DEMO-SEED1",
+        billerReference: "EC-DEMO01",
+        createdAt: "2026-12-10T09:00:00Z",
+        customer
+    });
+    const clean = await submitEntries(admin, [entryFor("PAY-DEMO-SEED1", "EC-DEMO01")]);
+    assert.deepEqual(clean.discrepancies, []);
+
+    await insertPayment({
+        paymentReference: "PAY-20261210-200101",
+        billerReference: "EC-200101",
+        createdAt: "2026-12-10T12:00:00Z",
+        customer
+    });
+    const incremental = await submitEntries(admin, [entryFor("PAY-20261210-200101", "EC-200101")]);
+    assert.deepEqual(incremental.discrepancies, []);
+    assert.equal(await countRows("reconciliation_discrepancy"), 0);
+});
+
+test("genuine missing payment is still flagged MISSING in a later incremental batch", async () => {
+    const admin = await registerUser("ADMIN");
+    const customer = await registerUser("CUSTOMER");
+
+    await insertPayment({ paymentReference: "PAY-20261210-300001", billerReference: "EC-300001", customer });
+    const first = await submitEntries(admin, [entryFor("PAY-20261210-300001", "EC-300001")]);
+    assert.deepEqual(first.discrepancies, []);
+
+    const missingId = await insertPayment({
+        paymentReference: "PAY-20261210-300002",
+        billerReference: "EC-300002",
+        billAmount: "100.00",
+        createdAt: "2026-12-10T12:00:00Z",
+        customer
+    });
+    await insertPayment({
+        paymentReference: "PAY-20261210-300003",
+        billerReference: "EC-300003",
+        createdAt: "2026-12-10T13:00:00Z",
+        customer
+    });
+    const second = await submitEntries(admin, [entryFor("PAY-20261210-300003", "EC-300003")]);
+
+    assert.equal(second.discrepancies.length, 1);
+    assert.equal(second.discrepancies[0].discrepancyType, "MISSING_SETTLEMENT_ENTRY");
+    assert.equal(second.discrepancies[0].paymentReference, "PAY-20261210-300002");
+    assert.equal(second.discrepancies[0].paymentId, missingId);
+    assert.equal(await countRows("reconciliation_discrepancy"), 1);
+});
+
+test("a settlement entry in another biller's batch does not count as reconciled for this biller", async () => {
+    const AQUACO_BILLER_ID = "10000000-0000-4000-8000-000000000002";
+    const admin = await registerUser("ADMIN");
+    const customer = await registerUser("CUSTOMER");
+
+    await insertPayment({
+        paymentReference: "PAY-20261210-300101",
+        billerReference: "EC-300101",
+        createdAt: "2026-12-10T09:00:00Z",
+        customer
+    });
+    // The same reference appears (forward-matched by reference) in an AquaCo
+    // batch. That must not settle it for ElectroCo, its own biller.
+    const aquaco = await submitEntries(
+        admin,
+        [entryFor("PAY-20261210-300101", "EC-300101")],
+        { billerId: AQUACO_BILLER_ID }
+    );
+    assert.deepEqual(aquaco.discrepancies, []);
+
+    await insertPayment({
+        paymentReference: "PAY-20261210-300102",
+        billerReference: "EC-300102",
+        createdAt: "2026-12-10T10:00:00Z",
+        customer
+    });
+    const electroco = await submitEntries(admin, [entryFor("PAY-20261210-300102", "EC-300102")]);
+    assert.equal(electroco.discrepancies.length, 1);
+    assert.equal(electroco.discrepancies[0].discrepancyType, "MISSING_SETTLEMENT_ENTRY");
+    assert.equal(electroco.discrepancies[0].paymentReference, "PAY-20261210-300101");
+});
+
+test("a settlement on another date does not exclude payments, and explicitly referenced payments are still judged on other dates", async () => {
+    const admin = await registerUser("ADMIN");
+    const customer = await registerUser("CUSTOMER");
+    const DAY_TWO = "2026-12-11";
+
+    await insertPayment({
+        paymentReference: "PAY-20261210-400001",
+        billerReference: "EC-400001",
+        createdAt: "2026-12-10T10:00:00Z",
+        customer
+    });
+    const dayOne = await submitEntries(admin, [entryFor("PAY-20261210-400001", "EC-400001")]);
+    assert.deepEqual(dayOne.discrepancies, []);
+
+    await insertPayment({
+        paymentReference: "PAY-20261211-400002",
+        billerReference: "EC-400002",
+        createdAt: "2026-12-11T10:00:00Z",
+        customer
+    });
+    await insertPayment({
+        paymentReference: "PAY-20261211-400003",
+        billerReference: "EC-400003",
+        createdAt: "2026-12-11T11:00:00Z",
+        customer
+    });
+    const dayTwo = await submitEntries(
+        admin,
+        [entryFor("PAY-20261211-400003", "EC-400003")],
+        { settlementDate: DAY_TWO }
+    );
+    // Only the never-settled day-two payment is missing: the day-one payment
+    // is outside this date's scope and does not shield it.
+    assert.deepEqual(
+        dayTwo.discrepancies.map((d) => [d.discrepancyType, d.paymentReference]),
+        [["MISSING_SETTLEMENT_ENTRY", "PAY-20261211-400002"]]
+    );
+
+    // Explicitly referencing the day-one payment in a day-two batch still
+    // judges it on its merits (amount mismatch), and the payment settled in
+    // the first day-two batch is not re-flagged.
+    const referenced = await submitEntries(
+        admin,
+        [entryFor("PAY-20261210-400001", "EC-400001", "340.00")],
+        { settlementDate: DAY_TWO }
+    );
+    const byType = Object.fromEntries(referenced.discrepancies.map((d) => [d.discrepancyType, d]));
+    assert.equal(byType.AMOUNT_MISMATCH.paymentReference, "PAY-20261210-400001");
+    assert.equal(byType.MISSING_SETTLEMENT_ENTRY.paymentReference, "PAY-20261211-400002");
+    assert.ok(!referenced.discrepancies.some((d) => d.paymentReference === "PAY-20261211-400003"));
+});
+
+test("previously settled payments explicitly referenced again still report amount, biller-reference and PAID_AT_BILLER_MARKED_FAILED discrepancies", async () => {
+    const admin = await registerUser("ADMIN");
+    const customer = await registerUser("CUSTOMER");
+
+    const failedId = await insertPayment({
+        paymentReference: "PAY-20261210-500001",
+        billerReference: "EC-500001",
+        status: "FAILED",
+        createdAt: "2026-12-10T09:00:00Z",
+        customer
+    });
+    const first = await submitEntries(admin, [entryFor("PAY-20261210-500001", "EC-500001")]);
+    assert.deepEqual(first.discrepancies.map((d) => d.discrepancyType), ["PAID_AT_BILLER_MARKED_FAILED"]);
+    assert.equal(first.discrepancies[0].paymentId, failedId);
+
+    await insertPayment({
+        paymentReference: "PAY-20261210-500002",
+        billerReference: "EC-500002",
+        createdAt: "2026-12-10T10:00:00Z",
+        customer
+    });
+    const second = await submitEntries(admin, [
+        entryFor("PAY-20261210-500001", "EC-500001"),
+        entryFor("PAY-20261210-500002", "EC-WRONG1")
+    ]);
+    const types = second.discrepancies.map((d) => `${d.discrepancyType}:${d.paymentReference}`).sort();
+    assert.deepEqual(types, [
+        "BILLER_REFERENCE_MISMATCH:PAY-20261210-500002",
+        "PAID_AT_BILLER_MARKED_FAILED:PAY-20261210-500001"
+    ]);
+});
+
+test("later incremental batches do not rewrite historical reports or discrepancies", async () => {
+    const admin = await registerUser("ADMIN");
+    const customer = await registerUser("CUSTOMER");
+
+    await insertPayment({ paymentReference: "PAY-20261210-600001", billerReference: "EC-600001", customer });
+    const first = await submitEntries(admin, [entryFor("PAY-20261210-600001", "EC-600001", "340.00")]);
+    assert.equal(first.discrepancies.length, 1);
+    assert.equal(first.discrepancies[0].discrepancyType, "AMOUNT_MISMATCH");
+    const historical = first.discrepancies[0];
+
+    await insertPayment({
+        paymentReference: "PAY-20261210-600002",
+        billerReference: "EC-600002",
+        createdAt: "2026-12-10T12:00:00Z",
+        customer
+    });
+    const second = await submitEntries(admin, [entryFor("PAY-20261210-600002", "EC-600002")]);
+    assert.deepEqual(second.discrepancies, []);
+
+    const fetched = await request(app)
+        .get(`/reconciliation/reports/${first.reportId}`)
+        .set(authHeader(admin))
+        .expect(200);
+    assert.equal(fetched.body.discrepancies.length, 1);
+    assert.equal(fetched.body.discrepancies[0].discrepancyId, historical.discrepancyId);
+    assert.equal(fetched.body.discrepancies[0].status, "OPEN");
+    assert.equal(fetched.body.discrepancies[0].expectedAmountEGP, "350.00");
+    assert.equal(fetched.body.discrepancies[0].actualAmountEGP, "340.00");
+    assert.equal(await countRows("reconciliation_discrepancy"), 1);
+    assert.equal(await countRows("settlement_batch"), 2);
+    assert.equal(await countRows("reconciliation_report"), 2);
 });
