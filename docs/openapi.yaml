@@ -455,6 +455,7 @@ components:
                       paymentId: { $ref: '#/components/schemas/Uuid' }
                       status: { type: string, example: COMPLETED }
                       billAmountEGP: { $ref: '#/components/schemas/Money' }
+                      serviceFeeEGP: { $ref: '#/components/schemas/Money' }
                       totalAmountEGP: { $ref: '#/components/schemas/Money' }
                       createdAt: { type: string, format: date-time }
                       customerName: { type: string, nullable: true }

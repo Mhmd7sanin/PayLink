@@ -94,12 +94,15 @@ function renderEntriesTable(entries) {
                     ? `<span>${escapeHtml(e.payment.billerName)}</span><small class="cell-sub">${escapeHtml(e.payment.serviceName || "")}</small>`
                     : `<span class="muted">Unknown biller</span>`}</td>
                 <td class="cell-num">${escapeHtml(e.amountEGP)} EGP</td>
-                <td class="cell-num">${e.payment ? `${escapeHtml(e.payment.totalAmountEGP)} EGP ${statusChip(e.payment.status)}` : "—"}</td>
+                <td class="cell-num">${e.payment
+                    ? `${escapeHtml(e.payment.billAmountEGP)} + ${escapeHtml(e.payment.serviceFeeEGP)} = <strong>${escapeHtml(e.payment.totalAmountEGP)}</strong> EGP ${statusChip(e.payment.status)}`
+                    : "—"}</td>
                 <td>${escapeHtml(e.paymentResult || "—")}</td>
                 <td><span class="status-chip ${e.matchStatus === "MATCHED" ? "ok" : e.matchStatus === "DIFFERENCE" ? "warn" : ""}">${escapeHtml(e.matchStatus)}</span></td>
               </tr>`).join("")}</tbody>
           </table>
-        </div>`;
+        </div>
+        <p class="muted entries-note">MATCHED compares the settlement amount with the PayLink <strong>bill</strong> amount; the service fee is charged on top (shown as bill + fee = total). A completed payment missing from the file is flagged MISSING_SETTLEMENT_ENTRY below.</p>`;
 }
 
 function renderDiscrepancy(d, canResolve) {

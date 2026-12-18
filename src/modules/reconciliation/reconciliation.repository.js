@@ -95,7 +95,7 @@ async function insertSettlementEntry(client, {
 async function findPaymentsForReconciliation({ billerId, settlementDate, paymentReferences }, client) {
     const result = await db(client).query(
         `SELECT p.payment_id, p.payment_reference, p.biller_reference,
-                p.bill_amount::text AS bill_amount, p.total_amount::text AS total_amount,
+                p.bill_amount::text AS bill_amount, p.service_fee::text AS service_fee, p.total_amount::text AS total_amount,
                 p.status, p.service_id
          FROM payment p
          JOIN service s ON s.service_id = p.service_id
@@ -163,7 +163,7 @@ async function findSettlementEntriesByBatch(batchId, client) {
         `SELECT se.settlement_entry_id, se.payment_reference, se.biller_reference,
                 se.amount::text AS amount, se.payment_result, se.match_status,
                 p.payment_id, p.status AS payment_status,
-                p.bill_amount::text AS bill_amount, p.total_amount::text AS total_amount,
+                p.bill_amount::text AS bill_amount, p.service_fee::text AS service_fee, p.total_amount::text AS total_amount,
                 p.created_at AS payment_created_at,
                 u.full_name AS customer_name, u.phone AS customer_phone,
                 sv.name AS service_name, b.name AS biller_name, b.biller_code

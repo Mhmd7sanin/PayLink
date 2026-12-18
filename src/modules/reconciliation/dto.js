@@ -51,6 +51,7 @@ function toSettlementEntryDto(row) {
                   paymentId: row.payment_id,
                   status: row.payment_status,
                   billAmountEGP: moneyOrNull(row.bill_amount),
+                  serviceFeeEGP: moneyOrNull(row.service_fee),
                   totalAmountEGP: moneyOrNull(row.total_amount),
                   createdAt: row.payment_created_at ? new Date(row.payment_created_at).toISOString() : null,
                   customerName: row.customer_name || null,
