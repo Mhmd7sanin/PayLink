@@ -98,8 +98,17 @@
 .rail-count { font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .console-panel { min-width: 0; }
 
-.panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
 .panel-head h3, .panel-head h4 { margin: 0; }
+/* Controls beside a heading line up on their bottom edge, with breathing room. */
+.panel-head > .row-actions { align-items: flex-end; gap: 12px; margin: 0; }
+.panel-head .summary-date { margin: 0; flex: 0 1 auto; }
+.panel-head .summary-date input { min-height: 44px; width: 150px; max-width: 100%; }
+@media (max-width: 640px) {
+  .panel-head > .row-actions { width: 100%; }
+  .panel-head .summary-date { flex: 1 1 auto; }
+  .panel-head .summary-date input { width: 100%; }
+}
 .panel-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .panel-tools input { min-height: 40px; width: 240px; }
 
@@ -203,6 +212,7 @@
 .report-head h4 { margin: 0 0 2px; }
 .report-head p { margin: 0; font-size: 0.88rem; }
 .report-counts { display: flex; gap: 6px; flex-wrap: wrap; }
+.entries-table { margin-top: 12px; }
 .discrepancy-list { display: grid; gap: 12px; margin-top: 12px; }
 .discrepancy {
   border: 1px solid var(--line); border-left: 3px solid var(--warning);

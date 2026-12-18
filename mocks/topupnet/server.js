@@ -1,6 +1,7 @@
 const express = require("express");
 
 const { parseEGP, formatEGP } = require("../../src/domain/money");
+const { createSettlementBatches, settlementOptionsFromEnv } = require("../support/settlement-batch");
 
 // TopUpNet mock biller server (project-defined simulation, not a real
 // TopUpNet API). One small Express app per biller, with a failure-mode
@@ -35,7 +36,8 @@ function createTopUpNetMockApp({
     secret,
     callbackDelayMs = 100,
     delayedCallbackMs = 5000,
-    fetchImpl
+    fetchImpl,
+    settlement: settlementOptions = {}
 } = {}) {
     if (!MOCK_MODES.includes(mode)) {
         throw new Error(`Unknown TopUpNet mock mode: ${mode}`);
@@ -44,6 +46,13 @@ function createTopUpNetMockApp({
     const doFetch = fetchImpl ?? ((...args) => globalThis.fetch(...args));
     const transactions = new Map();
     let sequence = 0;
+
+    // Every N settled top-ups the mock sends its settlement file.
+    const settlement = createSettlementBatches({
+        billerCode: "TOPUPNET",
+        ...settlementOptionsFromEnv(),
+        ...settlementOptions
+    });
 
     async function sendCallback(payload) {
         if (!callbackUrl) {
@@ -74,6 +83,13 @@ function createTopUpNetMockApp({
         setTimeout(async () => {
             txn.finalResult = result;
             txn.status = result === "SUCCESS" ? "SUCCEEDED" : "REFUSED";
+            if (result === "SUCCESS") {
+                settlement.recordPayment({
+                    paymentReference: txn.paymentReference,
+                    billerReference: txn.billerReference,
+                    amountEGP: txn.amountEGP
+                });
+            }
 
             const payload = {
                 paymentReference: txn.paymentReference,

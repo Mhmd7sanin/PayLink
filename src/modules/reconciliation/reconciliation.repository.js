@@ -155,6 +155,31 @@ async function findReportById(reportId, client) {
     return result.rows[0] || null;
 }
 
+// Lists a batch's settlement entries with whatever PayLink knows about each
+// referenced payment (customer, service, biller). Unmatched references keep
+// their file data and a null payment.
+async function findSettlementEntriesByBatch(batchId, client) {
+    const result = await db(client).query(
+        `SELECT se.settlement_entry_id, se.payment_reference, se.biller_reference,
+                se.amount::text AS amount, se.payment_result, se.match_status,
+                p.payment_id, p.status AS payment_status,
+                p.bill_amount::text AS bill_amount, p.total_amount::text AS total_amount,
+                p.created_at AS payment_created_at,
+                u.full_name AS customer_name, u.phone AS customer_phone,
+                sv.name AS service_name, b.name AS biller_name, b.biller_code
+         FROM settlement_entry se
+         LEFT JOIN payment p ON p.payment_reference = se.payment_reference
+         LEFT JOIN account a ON a.account_id = p.customer_account_id
+         LEFT JOIN app_user u ON u.user_id = a.user_id
+         LEFT JOIN service sv ON sv.service_id = p.service_id
+         LEFT JOIN biller b ON b.biller_id = sv.biller_id
+         WHERE se.batch_id = $1
+         ORDER BY se.payment_reference, se.settlement_entry_id`,
+        [batchId]
+    );
+    return result.rows;
+}
+
 // Lists a report's discrepancies (with the payment/settlement references they
 // relate to, resolved read-only) for support display.
 async function findDiscrepanciesByReport(reportId, client) {
@@ -261,6 +286,7 @@ module.exports = {
     insertDiscrepancy,
     findReportById,
     findDiscrepanciesByReport,
+    findSettlementEntriesByBatch,
     findDiscrepancyById,
     updateDiscrepancyResolution,
     listSettlementBatches,

@@ -435,6 +435,34 @@ components:
         status: { type: string, example: GENERATED }
         generatedAt:
           anyOf: [{ type: string, format: date-time }, { type: 'null' }]
+        entries:
+          type: array
+          description: The settlement file's own entries, each with the referenced payment when PayLink knows it.
+          items:
+            type: object
+            required: [settlementEntryId, paymentReference, amountEGP, matchStatus]
+            properties:
+              settlementEntryId: { $ref: '#/components/schemas/Uuid' }
+              paymentReference: { type: string, example: PAY-20261210-000001 }
+              billerReference: { type: string, nullable: true }
+              amountEGP: { $ref: '#/components/schemas/Money' }
+              paymentResult: { type: string, nullable: true, example: PAID }
+              matchStatus: { type: string, enum: [UNMATCHED, MATCHED, DIFFERENCE] }
+              payment:
+                anyOf:
+                  - type: object
+                    properties:
+                      paymentId: { $ref: '#/components/schemas/Uuid' }
+                      status: { type: string, example: COMPLETED }
+                      billAmountEGP: { $ref: '#/components/schemas/Money' }
+                      totalAmountEGP: { $ref: '#/components/schemas/Money' }
+                      createdAt: { type: string, format: date-time }
+                      customerName: { type: string, nullable: true }
+                      customerPhone: { type: string, nullable: true }
+                      serviceName: { type: string, nullable: true }
+                      billerName: { type: string, nullable: true }
+                      billerCode: { type: string, nullable: true }
+                  - type: 'null'
         discrepancies:
           type: array
           items: { $ref: '#/components/schemas/ReconciliationDiscrepancy' }

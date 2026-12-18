@@ -37,9 +37,35 @@ function toDiscrepancyDto(row) {
     };
 }
 
+// Maps one settlement entry, with the payment it references when known.
+function toSettlementEntryDto(row) {
+    return {
+        settlementEntryId: row.settlement_entry_id,
+        paymentReference: row.payment_reference,
+        billerReference: row.biller_reference || null,
+        amountEGP: moneyOrNull(row.amount),
+        paymentResult: row.payment_result || null,
+        matchStatus: row.match_status,
+        payment: row.payment_id
+            ? {
+                  paymentId: row.payment_id,
+                  status: row.payment_status,
+                  billAmountEGP: moneyOrNull(row.bill_amount),
+                  totalAmountEGP: moneyOrNull(row.total_amount),
+                  createdAt: row.payment_created_at ? new Date(row.payment_created_at).toISOString() : null,
+                  customerName: row.customer_name || null,
+                  customerPhone: row.customer_phone || null,
+                  serviceName: row.service_name || null,
+                  billerName: row.biller_name || null,
+                  billerCode: row.biller_code || null
+              }
+            : null
+    };
+}
+
 // Maps a report DB row plus its discrepancy rows to the API report object.
 // submission_id comes from the report row when joined, else 3rd argument.
-function toReportDto(reportRow, discrepancyRows, submissionId) {
+function toReportDto(reportRow, discrepancyRows, submissionId, entryRows = []) {
     return {
         reportId: reportRow.report_id,
         batchId: reportRow.batch_id,
@@ -47,6 +73,7 @@ function toReportDto(reportRow, discrepancyRows, submissionId) {
         reportDate: formatDate(reportRow.report_date),
         status: reportRow.status,
         generatedAt: reportRow.generated_at ? new Date(reportRow.generated_at).toISOString() : null,
+        entries: (entryRows || []).map(toSettlementEntryDto),
         discrepancies: (discrepancyRows || []).map(toDiscrepancyDto)
     };
 }

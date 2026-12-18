@@ -646,6 +646,12 @@ test("reconciliation access matrix: agents view, support resolves and reopens a 
     for (const who of [agent, support, admin]) {
         const report = await request(app).get(`/reconciliation/reports/${reportId}`).set(authHeader(who)).expect(200);
         assert.equal(report.body.reportId, reportId);
+        // The settlement file's entries are shown, unmatched ones with a null payment.
+        assert.equal(report.body.entries.length, 1);
+        assert.equal(report.body.entries[0].paymentReference, "PAY-20261210-999999");
+        assert.equal(report.body.entries[0].amountEGP, "10.00");
+        assert.equal(report.body.entries[0].payment, null);
+        assert.equal(report.body.entries[0].matchStatus, "DIFFERENCE");
         await request(app).get("/admin/reconciliation/batches").set(authHeader(who)).expect(200);
     }
     await request(app).get(`/reconciliation/reports/${reportId}`).set(authHeader(customer)).expect(403);

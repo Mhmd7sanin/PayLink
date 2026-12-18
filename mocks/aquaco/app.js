@@ -6,6 +6,7 @@ const { XMLParser, XMLBuilder, XMLValidator } = require("fast-xml-parser");
 // Protocol contract: mocks/aquaco/README.md (project-defined simulation).
 
 const { parseEGP, formatEGP } = require("../../src/domain/money");
+const { createSettlementBatches, settlementOptionsFromEnv } = require("../support/settlement-batch");
 
 const SOAP_NS = "http://schemas.xmlsoap.org/soap/envelope/";
 const APP_NS = "urn:paylink:aquaco:v1";
@@ -187,6 +188,12 @@ function createAquacoMockApp(options = {}) {
         throw new TypeError("pendingConfirmAfterQueries must be a non-negative number");
     }
     const pendingOutcomes = options.pendingOutcomes || {};
+    // Every N settled payments the mock sends its settlement file.
+    const settlement = createSettlementBatches({
+        billerCode: "AQUACO",
+        ...settlementOptionsFromEnv(),
+        ...(options.settlement || {})
+    });
     // Test support (Milestone 3): simulate AquaCo responses that omit the
     // optional BillerReference element entirely.
     const omitBillerReference = options.omitBillerReference === true;
@@ -285,7 +292,19 @@ function createAquacoMockApp(options = {}) {
         }
 
         payments.set(paymentReference, record);
+        if (record.outcome === "SUCCEEDED") recordSettledPayment(record);
         return record.outcome === "PENDING" ? pendingFields(record) : terminalFields(record);
+    }
+
+    // Feeds one succeeded payment to the settlement simulator (once).
+    function recordSettledPayment(record) {
+        if (record.settlementRecorded) return;
+        record.settlementRecorded = true;
+        settlement.recordPayment({
+            paymentReference: record.paymentReference,
+            billerReference: record.billerReference,
+            amountEGP: record.amountEGP
+        });
     }
 
     function handleQueryPaymentStatus(fields) {
@@ -308,6 +327,7 @@ function createAquacoMockApp(options = {}) {
         if (record.queries > pendingConfirmAfterQueries) {
             record.outcome = record.eventualOutcome;
             record.reasonCode = record.eventualReasonCode;
+            if (record.outcome === "SUCCEEDED") recordSettledPayment(record);
             return terminalFields(record);
         }
         return pendingFields(record);

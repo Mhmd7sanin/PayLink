@@ -5,20 +5,24 @@ promotions and payment-limit policies loaded from PostgreSQL, fee quotes
 computed by delegating to the pure `src/domain/fees.js` (Strategy pattern:
 FIXED / PERCENTAGE / promotion-zero), and agent commission calculation.
 No fee or limit value is hardcoded in services: change the row and the
-next calculation uses it (FR-24).
+next calculation uses it (FR-24). Electricity and water services accept
+FIXED fee rules only (the brief fixes them at 2.50); mobile top-up keeps
+percentage + minimum. A fee rule can be created per service
+(`POST /admin/fee-rules`) - a newly added service has none until then, and
+the Pay page hides it until it does.
 
 ## Directory structure and file responsibilities
 
 ```
 src/modules/fees/
 ├── index.js                                Public surface only (see below)
-├── routes.js                               HTTP layer: 5 ADMIN endpoints, route() wrapper
+├── routes.js                               HTTP layer: 6 ADMIN endpoints, route() wrapper
 ├── dto.js                                  Row → DTO mappers (FeeRule, Promotion, PaymentLimitPolicy)
 ├── commissions/
 │   └── commissions.service.js              M1: pure commission calculation (no DB)
 ├── fee-rules/
-│   ├── fee-rules.service.js                M3: listFeeRules / updateFeeRule (validation, tx, audit)
-│   └── fee-rules.repository.js             SQL only: effective-rule selection, list, locked find, update
+│   ├── fee-rules.service.js                M3: list / create / update / hasEffectiveFeeRule (validation, tx, audit)
+│   └── fee-rules.repository.js             SQL only: effective-rule selection, list, locked find, insert, update
 ├── quotes/
 │   └── fee-quotes.service.js               M2: getFeeQuote orchestration (Catalog → rows → domain)
 ├── promotions/

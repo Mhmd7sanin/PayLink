@@ -320,3 +320,29 @@ test("configurable delay is applied and defaults follow the documented range", a
     const elapsed = Date.now() - startedAt;
     assert.ok(elapsed >= 70, `expected >=70ms delay, got ${elapsed}ms`);
 });
+
+test("every N settled payments the AquaCo mock sends its settlement file", async () => {
+    const published = [];
+    const app = mockApp({
+        settlement: {
+            billerId: "10000000-0000-4000-8000-000000000002",
+            everyN: 2,
+            delayMs: 0,
+            publish: async (payload) => {
+                published.push(payload);
+                return true;
+            },
+            schedule: (fn) => fn()
+        }
+    });
+
+    await postSoap(app, payXml({ paymentReference: "PAY-AQ-SET-1", amountEGP: "350.00" }));
+    assert.equal(published.length, 0);
+    await postSoap(app, payXml({ paymentReference: "PAY-AQ-SET-2", amountEGP: "350.00" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.equal(published.length, 1);
+    assert.equal(published[0].billerId, "10000000-0000-4000-8000-000000000002");
+    assert.deepEqual(published[0].entries.map((e) => e.paymentReference).sort(), ["PAY-AQ-SET-1", "PAY-AQ-SET-2"]);
+    assert.equal(published[0].entries.every((e) => e.paymentResult === "PAID" && e.amountEGP === "350.00"), true);
+});

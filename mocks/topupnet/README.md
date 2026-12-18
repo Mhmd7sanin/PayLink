@@ -117,3 +117,21 @@ Sent by `POST` to the configured `callbackUrl` (factory option, or
 | `TOPUPNET_SECRET` | *(unset — header omitted)* | Shared secret sent as `X-TopUpNet-Secret` |
 | `TOPUPNET_CALLBACK_DELAY_MS` | `100` | Delay before the final callback (most modes) |
 | `TOPUPNET_DELAYED_CALLBACK_MS` | `5000` | Delay in `delayed-callback` mode |
+
+## Settlement files (automatic)
+
+After every `SETTLEMENT_EVERY_N` settled payments the mock publishes the real
+`SettlementSubmitted` event (exchange `paylink.events`) containing the payments
+it actually recorded. The reconciliation worker then stores the batch and its
+report, so reconciliation can be tested without hand-written JSON.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SETTLEMENT_BILLER_ID` | unset = disabled | catalog UUID of this biller (Compose sets it) |
+| `SETTLEMENT_EVERY_N` | 3 | one file per N settled payments; 0 disables |
+| `SETTLEMENT_MODE` | clean | `clean`, or `mixed` (one impossible entry every second file) |
+| `SETTLEMENT_DELAY_MS` | 2000 | wait before publishing so PayLink commits first |
+| `RABBITMQ_*` | Compose values | broker connection |
+
+Publishing never affects payment responses (fire-and-forget, errors logged).
+Tests inject `settlement: { ... }` into the factory with a fake `publish`.

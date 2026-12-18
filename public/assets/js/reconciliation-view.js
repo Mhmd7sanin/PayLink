@@ -40,9 +40,10 @@ export function renderReconciliationReport(container, report, { canResolve = fal
             <span class="status-chip">${discrepancies.length - open} closed</span>
           </div>
         </div>
+        ${renderEntriesTable(report.entries || [])}
         ${discrepancies.length
             ? `<div class="discrepancy-list">${discrepancies.map((d) => renderDiscrepancy(d, canResolve)).join("")}</div>`
-            : `<div class="empty-state"><strong>No discrepancies.</strong><span class="muted">The settlement matches PayLink records for this batch.</span></div>`}`;
+            : ""}`;
 
     if (canResolve && typeof onResolve === "function") {
         container.querySelectorAll("[data-resolve-id]").forEach((form) => {
@@ -64,6 +65,41 @@ export function renderReconciliationReport(container, report, { canResolve = fal
             });
         });
     }
+}
+
+// The settlement file itself, entry by entry, with what PayLink knows about
+// each referenced payment (who paid, which service, the amounts, the match).
+function renderEntriesTable(entries) {
+    if (!entries.length) {
+        return "";
+    }
+    return `
+        <div class="table-wrap entries-table">
+          <table class="data-table">
+            <thead><tr>
+              <th scope="col">Payment</th><th scope="col">Customer</th><th scope="col">Biller · Service</th>
+              <th scope="col" class="cell-num">Settlement</th><th scope="col" class="cell-num">PayLink</th>
+              <th scope="col">Result</th><th scope="col">Match</th>
+            </tr></thead>
+            <tbody>${entries.map((e) => `
+              <tr>
+                <td>
+                  <strong class="cell-mono">${escapeHtml(e.paymentReference)}</strong>
+                  <small class="cell-sub">${escapeHtml(e.payment?.createdAt ? formatDateTime(e.payment.createdAt) : "Not in PayLink")}</small>
+                </td>
+                <td>${e.payment?.customerName
+                    ? `<span>${escapeHtml(e.payment.customerName)}</span><small class="cell-sub">${escapeHtml(e.payment.customerPhone || "")}</small>`
+                    : `<span class="muted">Unknown customer</span>`}</td>
+                <td>${e.payment?.billerName
+                    ? `<span>${escapeHtml(e.payment.billerName)}</span><small class="cell-sub">${escapeHtml(e.payment.serviceName || "")}</small>`
+                    : `<span class="muted">Unknown biller</span>`}</td>
+                <td class="cell-num">${escapeHtml(e.amountEGP)} EGP</td>
+                <td class="cell-num">${e.payment ? `${escapeHtml(e.payment.totalAmountEGP)} EGP ${statusChip(e.payment.status)}` : "—"}</td>
+                <td>${escapeHtml(e.paymentResult || "—")}</td>
+                <td><span class="status-chip ${e.matchStatus === "MATCHED" ? "ok" : e.matchStatus === "DIFFERENCE" ? "warn" : ""}">${escapeHtml(e.matchStatus)}</span></td>
+              </tr>`).join("")}</tbody>
+          </table>
+        </div>`;
 }
 
 function renderDiscrepancy(d, canResolve) {

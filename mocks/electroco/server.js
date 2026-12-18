@@ -1,4 +1,5 @@
 const http = require("node:http");
+const { createSettlementBatches, settlementOptionsFromEnv } = require("../support/settlement-batch");
 const crypto = require("node:crypto");
 
 // ElectroCo v2 mock biller (REST/JSON, signed). Standalone server with no
@@ -117,6 +118,14 @@ function createElectroCoMock(options = {}) {
         ? options.nowSeconds
         : () => Math.floor(Date.now() / 1000);
 
+    // Every N settled payments the mock sends its settlement file (the real
+    // event), so reconciliation can be tested without hand-written JSON.
+    const settlement = createSettlementBatches({
+        billerCode: "ELECTROCO",
+        ...settlementOptionsFromEnv(),
+        ...(options.settlement || {})
+    });
+
     // Fixture amounts validated as non-negative safe-integer piasters.
     const fixturePiasters = new Map();
     for (const [meterId, amountPiasters] of Object.entries(fixtures)) {
@@ -162,6 +171,17 @@ function createElectroCoMock(options = {}) {
             state: "SETTLED",
             txRef: `EC-${String(billerSequence).padStart(6, "0")}`
         };
+    }
+
+    // Feeds a settled (money taken) result to the settlement simulator.
+    function recordSettledPayment(payRef, responseBody) {
+        if (responseBody && responseBody.state === "SETTLED") {
+            settlement.recordPayment({
+                paymentReference: payRef,
+                billerReference: responseBody.txRef,
+                amountEGP: (responseBody.amountPiasters / 100).toFixed(2)
+            });
+        }
     }
 
     // Builds the body for a payment that is still processing (delay mode).
@@ -233,6 +253,7 @@ function createElectroCoMock(options = {}) {
                 timers.delete(timer);
                 record.responseBody = buildPaymentResult(payRef, meterId, amountPiasters);
                 record.settled = true;
+                recordSettledPayment(payRef, record.responseBody);
                 if (!res.destroyed && !res.writableEnded) {
                     try {
                         sendJson(res, 200, record.responseBody);
@@ -248,6 +269,7 @@ function createElectroCoMock(options = {}) {
 
         const responseBody = buildPaymentResult(payRef, meterId, amountPiasters);
         payments.set(payRef, { meterId, amountPiasters, responseBody, settled: true });
+        recordSettledPayment(payRef, responseBody);
         return sendJson(res, 200, responseBody);
     }
 

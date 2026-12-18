@@ -95,6 +95,8 @@ Role-based navigation: customers see Home/Wallet/Pay/History, agents additionall
 
 Mock failure modes (set in `.env`, then restart that service):
 
+- The mocks can also **send settlement files by themselves**: every `SETTLEMENT_EVERY_N` (3) settled payments they publish the real `SettlementSubmitted` event built from the payments they recorded (`SETTLEMENT_MODE=mixed` adds one bad entry every second file), so Reconciliation runs end to end without Swagger. Config: `SETTLEMENT_*` in `.env.example`.
+
 - ElectroCo: `normal | delay | refuse | http500 | malformed`
 - AquaCo: `normal | refuse | delay | malformed | http500 | pending`
 - TopUpNet: `accepted-success | accepted-failed | refused-immediately | delayed-callback | duplicate-callback`

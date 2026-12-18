@@ -381,3 +381,62 @@ test("adapter maps the malformed mock mode to BillerProtocolError", async () => 
         );
     });
 });
+
+test("every N settled payments the mock sends its settlement file with the real references", async () => {
+    const published = [];
+    const settlement = {
+        billerId: "10000000-0000-4000-8000-000000000001",
+        everyN: 2,
+        delayMs: 0,
+        publish: async (payload) => {
+            published.push(payload);
+            return true;
+        },
+        schedule: (fn) => fn()
+    };
+
+    await withMock({ settlement }, async (baseUrl) => {
+        const adapter = adapterFor(baseUrl);
+        const first = await adapter.pay({ paymentReference: "PAY-SET-001", amountEGP: KNOWN_AMOUNT, input: { meter_number: KNOWN_METER } });
+        assert.equal(published.length, 0, "nothing before N payments");
+
+        const second = await adapter.pay({ paymentReference: "PAY-SET-002", amountEGP: KNOWN_AMOUNT, input: { meter_number: KNOWN_METER } });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert.equal(published.length, 1);
+
+        const file = published[0];
+        assert.equal(file.billerId, settlement.billerId);
+        assert.match(file.settlementDate, /^\d{4}-\d{2}-\d{2}$/);
+        assert.match(file.fileName, /^electroco-settlement-/);
+        assert.deepEqual(file.entries.map((e) => e.paymentReference).sort(), ["PAY-SET-001", "PAY-SET-002"]);
+        assert.deepEqual(file.entries.map((e) => e.billerReference).sort(), [first.billerReference, second.billerReference]);
+        assert.equal(file.entries.every((e) => e.paymentResult === "PAID"), true);
+    });
+});
+
+test("mixed settlement mode adds one impossible entry every second file", async () => {
+    const published = [];
+    const settlement = {
+        billerId: "10000000-0000-4000-8000-000000000001",
+        everyN: 1,
+        mode: "mixed",
+        delayMs: 0,
+        publish: async (payload) => {
+            published.push(payload);
+            return true;
+        },
+        schedule: (fn) => fn()
+    };
+
+    await withMock({ settlement }, async (baseUrl) => {
+        const adapter = adapterFor(baseUrl);
+        await adapter.pay({ paymentReference: "PAY-MIX-001", amountEGP: KNOWN_AMOUNT, input: { meter_number: KNOWN_METER } });
+        await adapter.pay({ paymentReference: "PAY-MIX-002", amountEGP: KNOWN_AMOUNT, input: { meter_number: KNOWN_METER } });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        assert.equal(published.length, 2);
+        assert.equal(published[0].entries.length, 1, "first file is clean");
+        assert.equal(published[1].entries.length, 2, "second file carries the bad entry");
+        assert.match(published[1].entries[1].paymentReference, /^PAY-MOCK-UNKNOWN-/);
+    });
+});

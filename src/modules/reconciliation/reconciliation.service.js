@@ -315,8 +315,11 @@ async function getReport(reportId) {
     if (!report) {
         throw new HttpError(404, "REPORT_NOT_FOUND", "Reconciliation report not found");
     }
-    const discrepancyRows = await repository.findDiscrepanciesByReport(reportId);
-    return toReportDto(report, discrepancyRows);
+    const [discrepancyRows, entryRows] = await Promise.all([
+        repository.findDiscrepanciesByReport(reportId),
+        repository.findSettlementEntriesByBatch(report.batch_id)
+    ]);
+    return toReportDto(report, discrepancyRows, undefined, entryRows);
 }
 
 // Closes (RESOLVED/IGNORED) or reopens (OPEN) one discrepancy, keeping the

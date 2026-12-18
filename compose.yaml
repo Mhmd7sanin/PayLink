@@ -74,6 +74,16 @@ services:
       AQUACO_MOCK_PORT: 3102
       AQUACO_MOCK_MODE: ${AQUACO_MOCK_MODE:-normal}
       AQUACO_MOCK_DELAY_MS: ${AQUACO_MOCK_DELAY_MS:-2500}
+      # Auto settlement files: every N settled payments this mock publishes the
+      # real SettlementSubmitted event so reconciliation runs without Swagger.
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-paylink}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
+      SETTLEMENT_BILLER_ID: 10000000-0000-4000-8000-000000000002
+      SETTLEMENT_EVERY_N: ${SETTLEMENT_EVERY_N:-3}
+      SETTLEMENT_MODE: ${SETTLEMENT_MODE:-clean}
+      SETTLEMENT_DELAY_MS: ${SETTLEMENT_DELAY_MS:-2000}
 
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3102/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
@@ -142,6 +152,16 @@ services:
       ELECTROCO_MOCK_MODE: ${ELECTROCO_MOCK_MODE:-normal}
       ELECTROCO_API_KEY: ${ELECTROCO_API_KEY:-paylink-dev}
       ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-electroco-dev-secret}
+      # Auto settlement files: every N settled payments this mock publishes the
+      # real SettlementSubmitted event so reconciliation runs without Swagger.
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-paylink}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
+      SETTLEMENT_BILLER_ID: 10000000-0000-4000-8000-000000000001
+      SETTLEMENT_EVERY_N: ${SETTLEMENT_EVERY_N:-3}
+      SETTLEMENT_MODE: ${SETTLEMENT_MODE:-clean}
+      SETTLEMENT_DELAY_MS: ${SETTLEMENT_DELAY_MS:-2000}
 
     ports:
       - "9101:9101"
@@ -173,6 +193,16 @@ services:
       PAYLINK_CALLBACK_URL: http://app:3000/callbacks/top-up-net
       TOPUPNET_CALLBACK_DELAY_MS: ${TOPUPNET_CALLBACK_DELAY_MS:-100}
       TOPUPNET_SECRET: ${TOPUPNET_SECRET:?Set TOPUPNET_SECRET in .env}
+      # Auto settlement files: every N settled payments this mock publishes the
+      # real SettlementSubmitted event so reconciliation runs without Swagger.
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-paylink}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
+      SETTLEMENT_BILLER_ID: 10000000-0000-4000-8000-000000000003
+      SETTLEMENT_EVERY_N: ${SETTLEMENT_EVERY_N:-3}
+      SETTLEMENT_MODE: ${SETTLEMENT_MODE:-clean}
+      SETTLEMENT_DELAY_MS: ${SETTLEMENT_DELAY_MS:-2000}
 
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:4010/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]

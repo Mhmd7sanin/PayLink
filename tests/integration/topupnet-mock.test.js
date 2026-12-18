@@ -274,3 +274,30 @@ test("status of an unknown paymentReference returns 404", async () => {
 
     assert.equal(response.body.error.code, "NOT_FOUND");
 });
+
+test("a settled top-up feeds the settlement file with the real reference", async () => {
+    const published = [];
+    const { app } = createMock({
+        settlement: {
+            billerId: "10000000-0000-4000-8000-000000000003",
+            everyN: 1,
+            delayMs: 0,
+            publish: async (payload) => {
+                published.push(payload);
+                return true;
+            },
+            schedule: (fn) => fn()
+        }
+    });
+
+    await request(app)
+        .post("/topups")
+        .send({ paymentReference: "PAY-TN-SET-1", phone_number: "01000000000", amountEGP: "100.00" })
+        .expect(202);
+
+    await waitFor(() => published.length === 1, "settlement file");
+    assert.equal(published[0].billerId, "10000000-0000-4000-8000-000000000003");
+    assert.equal(published[0].entries[0].paymentReference, "PAY-TN-SET-1");
+    assert.match(published[0].entries[0].billerReference, /^TN-/);
+    assert.equal(published[0].entries[0].amountEGP, "100.00");
+});
